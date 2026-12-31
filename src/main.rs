@@ -2,6 +2,7 @@ mod camera;
 mod chunk;
 mod renderer;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -12,8 +13,13 @@ use winit::{
     window::{CursorGrabMode, Window, WindowId},
 };
 
-use chunk::{generate_stone_chunk, ChunkPos, World};
+use chunk::{
+    CHUNK_SIZE, ChunkPos, WORLD_HEIGHT_CHUNKS, World, generate_stone_chunk,
+};
 use renderer::Renderer;
+
+const SEED: u32 = 42;
+const RENDER_DISTANCE: i32 = 16; // 9x9 chunk columns around camera
 
 struct App {
     world: World,
@@ -21,24 +27,53 @@ struct App {
     renderer: Option<Renderer>,
     last_frame: Instant,
     cursor_locked: bool,
+    loaded_columns: HashSet<(i32, i32)>,
 }
 
 impl App {
     fn new() -> Self {
-        let mut world = World::new();
-        world.chunks.clear();
-
-        let seed = 42;
-        let pos = ChunkPos { x: 0, y: 0, z: 0 };
-        let chunk = generate_stone_chunk(pos, seed);
-        world.chunks.push(chunk);
-
         Self {
-            world,
+            world: World::new(),
             window: None,
             renderer: None,
             last_frame: Instant::now(),
             cursor_locked: false,
+            loaded_columns: HashSet::new(),
+        }
+    }
+
+    fn stream_chunks(&mut self) {
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+
+        let cam_cx = (renderer.camera.position.x / CHUNK_SIZE as f32).floor() as i32;
+        let cam_cz = (renderer.camera.position.z / CHUNK_SIZE as f32).floor() as i32;
+
+        let mut generated = 0;
+        let max_columns_per_frame = 2;
+
+        for dz in -RENDER_DISTANCE..=RENDER_DISTANCE {
+            for dx in -RENDER_DISTANCE..=RENDER_DISTANCE {
+                if generated >= max_columns_per_frame {
+                    return;
+                }
+                let cx = cam_cx + dx;
+                let cz = cam_cz + dz;
+
+                if self.loaded_columns.insert((cx, cz)) {
+                    for cy in 0..WORLD_HEIGHT_CHUNKS {
+                        let pos = ChunkPos { x: cx, y: cy, z: cz };
+                        if let Some(chunk) = generate_stone_chunk(pos, SEED) {
+                            renderer.upload_chunk(&chunk);
+                            self.world.insert_chunk(chunk);
+                        } else {
+                            self.world.mark_air_chunk(pos);
+                        }
+                    }
+                    generated += 1;
+                }
+            }
         }
     }
 }
@@ -47,10 +82,12 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attrs = Window::default_attributes()
-                .with_title("VoxelCraft - Milestone 2")
+                .with_title("VoxelCraft - Milestone 2 (Streaming)")
                 .with_inner_size(winit::dpi::LogicalSize::new(1024.0, 640.0));
             let window = Arc::new(event_loop.create_window(attrs).unwrap());
-            let renderer = pollster::block_on(Renderer::new(window.clone(), &self.world));
+            let mut renderer = pollster::block_on(Renderer::new(window.clone(), &self.world));
+            renderer.camera.position.y = 48.0; // Start above the taller terrain
+            renderer.camera.speed = 24.0;      // Faster fly speed for larger world
             self.window = Some(window);
             self.renderer = Some(renderer);
             self.last_frame = Instant::now();
@@ -107,7 +144,12 @@ impl ApplicationHandler for App {
 
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.camera.update(dt);
-                    match renderer.render(dt) {
+                }
+
+                self.stream_chunks();
+
+                if let Some(renderer) = self.renderer.as_mut() {
+                    match renderer.render() {
                         Ok(_) => {}
                         Err(wgpu::SurfaceError::Lost) => {
                             if let Some(window) = self.window.as_ref() {

@@ -10,6 +10,9 @@ var<uniform> camera: Camera;
 @group(0) @binding(1)
 var atlas_tex: texture_2d<f32>;
 
+@group(1) @binding(0)
+var<uniform> chunk_offset: vec4<f32>;
+
 struct VertexInput {
     @location(0) packed: u32,
     @location(1) tile: u32,
@@ -42,8 +45,10 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     else if face == 0u || face == 1u { shade = 0.85; } // ±X
     else { shade = 0.72; }               // ±Z
 
+    let world_pos = vec3<f32>(x, y, z) + chunk_offset.xyz;
+
     var out: VertexOutput;
-    out.clip_pos = camera.view_proj * vec4<f32>(x, y, z, 1.0);
+    out.clip_pos = camera.view_proj * vec4<f32>(world_pos, 1.0);
     out.uv = uv;
     out.tile = in.tile;
     out.shade = shade;

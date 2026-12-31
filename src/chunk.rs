@@ -2,6 +2,7 @@ use bytemuck::{Pod, Zeroable};
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
+pub const WORLD_HEIGHT_CHUNKS: i32 = 4; // 4 * 16 = 64 blocks tall
 pub const AIR_CHUNK: u32 = u32::MAX;
 
 /// Compile-time selectable hasher:
@@ -104,41 +105,6 @@ impl World {
             let moved_pos = self.chunks[idx].pos;
             self.chunk_map.insert(moved_pos, idx as u32);
         }
-    }
-
-    /// Builds a fun 16x16x16 test pattern with stone, dirt/grass, wood, and brick.
-    pub fn build_test_chunk(&mut self) {
-        let mut chunk = ChunkData::new(ChunkPos { x: 0, y: 0, z: 0 });
-
-        for y in 0..CHUNK_SIZE {
-            for z in 0..CHUNK_SIZE {
-                for x in 0..CHUNK_SIZE {
-                    // Base floor + checkered stone/brick + stepped pyramid + wooden pillars
-                    let is_floor = y == 0;
-                    let is_platform = y == 1 && (x + z) % 2 == 0;
-                    let is_pillar = (x == 2 || x == 13) && (z == 2 || z == 13) && y < 7;
-                    let is_arch = y == 7 && (x >= 2 && x <= 13) && (z == 2 || z == 13);
-                    let is_center_step = (x >= 5 && x <= 10) && (z >= 5 && z <= 10) && y == 2;
-                    let is_center_top = (x >= 7 && x <= 8) && (z >= 7 && z <= 8) && y == 3;
-
-                    if is_pillar || is_arch {
-                        chunk.set(x, y, z, 3); // Wood
-                    } else if is_center_top {
-                        chunk.set(x, y, z, 4); // Brick
-                    } else if is_center_step {
-                        chunk.set(x, y, z, 2); // Grass/Dirt
-                    } else if is_platform {
-                        chunk.set(x, y, z, 4); // Brick
-                    } else if is_floor {
-                        chunk.set(x, y, z, if (x + z) % 2 == 0 { 1 } else { 2 });
-                    }
-                }
-            }
-        }
-
-        self.insert_chunk(chunk);
-        // Example of marking the sky chunk directly above as loaded air (0 bytes in `chunks`)
-        self.mark_air_chunk(ChunkPos { x: 0, y: 1, z: 0 });
     }
 }
 
@@ -252,7 +218,6 @@ fn hash2d(x: i32, z: i32, seed: u32) -> f32 {
         ^ seed.wrapping_mul(1_442_695_041);
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
     h ^= h >> 16;
-    // Map [0, u32::MAX] -> [0.0, 1.0]
     (h as f32) / (u32::MAX as f32)
 }
 
@@ -283,9 +248,10 @@ fn value_noise_2d(x: f32, z: f32, seed: u32) -> f32 {
 }
 
 /// Returns terrain height in world voxel units using 4-octave fBm.
+/// Taller rolling hills spanning roughly y = 4..=52.
 pub fn terrain_height(world_x: i32, world_z: i32, seed: u32) -> i32 {
     let mut amplitude = 1.0;
-    let mut frequency = 0.04;
+    let mut frequency = 0.02;
     let mut sum = 0.0;
     let mut norm = 0.0;
 
@@ -302,25 +268,33 @@ pub fn terrain_height(world_x: i32, world_z: i32, seed: u32) -> i32 {
     }
 
     let h = sum / norm; // [0.0, 1.0]
-    // Keep height neatly inside our 16-high chunk for now (range: 2..=14)
-    (2.0 + h * 12.0).round() as i32
+    (4.0 + h * 48.0).round() as i32
 }
 
-pub fn generate_stone_chunk(pos: ChunkPos, seed: u32) -> ChunkData {
+/// Generates a single 16x16x16 chunk at any (x, y, z) chunk coordinate.
+/// Returns `None` if the entire chunk is air above the terrain.
+pub fn generate_stone_chunk(pos: ChunkPos, seed: u32) -> Option<ChunkData> {
     let mut chunk = ChunkData::new(pos);
     let base_x = pos.x * CHUNK_SIZE as i32;
+    let base_y = pos.y * CHUNK_SIZE as i32;
     let base_z = pos.z * CHUNK_SIZE as i32;
+    let mut has_solid = false;
 
     for z in 0..CHUNK_SIZE {
         for x in 0..CHUNK_SIZE {
             let world_x = base_x + x as i32;
             let world_z = base_z + z as i32;
-            let height = terrain_height(world_x, world_z, seed).clamp(1, CHUNK_SIZE as i32);
+            let height = terrain_height(world_x, world_z, seed);
 
-            for y in 0..height as usize {
-                chunk.set(x, y, z, 1); // 1 = stone
+            for y in 0..CHUNK_SIZE {
+                let world_y = base_y + y as i32;
+                if world_y < height {
+                    chunk.set(x, y, z, 1); // 1 = stone
+                    has_solid = true;
+                }
             }
         }
     }
-    chunk
+
+    if has_solid { Some(chunk) } else { None }
 }

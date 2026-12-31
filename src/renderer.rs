@@ -3,13 +3,19 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::camera::Camera;
-use crate::chunk::{PackedVertex, World, mesh_chunk};
+use crate::chunk::{CHUNK_SIZE, ChunkData, PackedVertex, World, mesh_chunk};
 
 const TILE_SIZE: u32 = 16;
 const NUM_TILES: u32 = 4;
 
-pub struct Renderer {
+struct ChunkMesh {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    num_indices: u32,
+    offset_bind_group: wgpu::BindGroup,
+}
 
+pub struct Renderer {
     pub camera: Camera,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -20,9 +26,8 @@ pub struct Renderer {
     depth_view: wgpu::TextureView,
     camera_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    num_indices: u32,
+    offset_bind_group_layout: wgpu::BindGroupLayout,
+    chunk_meshes: Vec<ChunkMesh>,
 }
 
 impl Renderer {
@@ -32,12 +37,6 @@ impl Renderer {
             backends: wgpu::Backends::PRIMARY,
             ..Default::default()
         });
-        let seed = 42;
-        let chunk = crate::chunk::generate_stone_chunk(
-            crate::chunk::ChunkPos { x: 0, y: 0, z: 0 },
-            seed,
-        );
-        let (vertices, indices) = crate::chunk::mesh_chunk(&chunk);
         let surface = instance.create_surface(window).unwrap();
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -75,7 +74,6 @@ impl Renderer {
 
         let depth_view = create_depth_view(&device, config.width, config.height);
 
-        // Procedural 64x16 RGBA8 texture atlas (4 tiles of 16x16)
         let atlas_tex = create_procedural_atlas(&device, &queue);
         let atlas_view = atlas_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -112,6 +110,21 @@ impl Renderer {
             ],
         });
 
+        let offset_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Chunk Offset Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Main Bind Group"),
             layout: &bind_group_layout,
@@ -134,7 +147,7 @@ impl Renderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Pipeline Layout"),
-            bind_group_layouts: &[&bind_group_layout],
+            bind_group_layouts: &[&bind_group_layout, &offset_bind_group_layout],
             push_constant_ranges: &[],
         });
 
@@ -179,19 +192,7 @@ impl Renderer {
             cache: None,
         });
 
-        let (verts, idxs) = mesh_chunk(&world.chunks[0]);
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Chunk Vertex Buffer"),
-            contents: bytemuck::cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Chunk Index Buffer"),
-            contents: bytemuck::cast_slice(&idxs),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-
-        Self {
+        let mut renderer = Self {
             surface,
             device,
             queue,
@@ -202,10 +203,66 @@ impl Renderer {
             camera,
             camera_buffer,
             bind_group,
+            offset_bind_group_layout,
+            chunk_meshes: Vec::new(),
+        };
+
+        for chunk in &world.chunks {
+            renderer.upload_chunk(chunk);
+        }
+
+        renderer
+    }
+
+    pub fn upload_chunk(&mut self, chunk: &ChunkData) {
+        let (verts, idxs) = mesh_chunk(chunk);
+        if idxs.is_empty() {
+            return;
+        }
+
+        let vertex_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Chunk Vertex Buffer"),
+                contents: bytemuck::cast_slice(&verts),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Chunk Index Buffer"),
+                contents: bytemuck::cast_slice(&idxs),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+
+        let offset: [f32; 4] = [
+            (chunk.pos.x * CHUNK_SIZE as i32) as f32,
+            (chunk.pos.y * CHUNK_SIZE as i32) as f32,
+            (chunk.pos.z * CHUNK_SIZE as i32) as f32,
+            0.0,
+        ];
+        let offset_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Chunk Offset Buffer"),
+                contents: bytemuck::bytes_of(&offset),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let offset_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Chunk Offset Bind Group"),
+            layout: &self.offset_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: offset_buffer.as_entire_binding(),
+            }],
+        });
+
+        self.chunk_meshes.push(ChunkMesh {
             vertex_buffer,
             index_buffer,
             num_indices: idxs.len() as u32,
-        }
+            offset_bind_group,
+        });
     }
 
     pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
@@ -219,8 +276,7 @@ impl Renderer {
         }
     }
 
-    pub fn render(&mut self, dt: f32) -> Result<(), wgpu::SurfaceError> {
-        self.camera.update(dt);
+    pub fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
         self.queue.write_buffer(
             &self.camera_buffer,
             0,
@@ -268,9 +324,12 @@ impl Renderer {
 
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.num_indices, 0, 0..1);
+            for mesh in &self.chunk_meshes {
+                pass.set_bind_group(1, &mesh.offset_bind_group, &[]);
+                pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.num_indices, 0, 0..1);
+            }
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -304,7 +363,6 @@ fn create_procedural_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::
 
     for y in 0..height {
         for x in 0..TILE_SIZE {
-            // Simple deterministic pixel noise for crisp texture variety
             let n = ((x * 37 + y * 91 + x * y * 13) & 0xF) as i16 - 8;
 
             // Tile 0: Stone
