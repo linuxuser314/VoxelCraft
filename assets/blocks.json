@@ -1,70 +1,93 @@
 {
   "blocks": [
-    {
-      "id": 1,
-      "name": "stone",
-      "render": "opaque",
-      "textures": { "all": "stone.png" }
-    },
+    { "id": 1, "name": "stone", "render": "opaque", "textures": { "all": "stone.png" } },
     {
       "id": 2,
       "name": "grass",
       "render": "opaque",
-      "textures": {
-        "top": "grass_top.png",
-        "bottom": "dirt.png",
-        "side": "grass_side.png"
-      }
+      "textures": { "top": "grass_top.png", "bottom": "dirt.png", "side": "grass_side.png" }
     },
-    {
-      "id": 3,
-      "name": "wood_planks",
-      "render": "opaque",
-      "textures": { "all": "wood_planks.png" }
-    },
-    {
-      "id": 4,
-      "name": "brick",
-      "render": "opaque",
-      "textures": { "all": "brick.png" }
-    },
-    {
-      "id": 5,
-      "name": "dirt",
-      "render": "opaque",
-      "textures": { "all": "dirt.png" }
-    },
+    { "id": 3, "name": "wood_planks", "render": "opaque", "textures": { "all": "wood_planks.png" } },
+    { "id": 4, "name": "brick", "render": "opaque", "textures": { "all": "brick.png" } },
+    { "id": 5, "name": "dirt", "render": "opaque", "textures": { "all": "dirt.png" } },
     {
       "id": 6,
       "name": "oak_log",
       "render": "opaque",
+      "textures": { "top": "oak_log_top.png", "bottom": "oak_log_top.png", "side": "oak_log_side.png" }
+    },
+    { "id": 7, "name": "oak_leaves", "render": "cutout", "cull_same": false, "textures": { "all": "oak_leaves.png" } },
+    { "id": 8, "name": "glass", "render": "cutout", "cull_same": true, "textures": { "all": "glass.png" } },
+    { "id": 9, "name": "water", "render": "translucent", "cull_same": true, "textures": { "all": "water.png" } },
+    { "id": 10, "name": "sand", "render": "opaque", "textures": { "all": "sand.png" } },
+    { "id": 11, "name": "gravel", "render": "opaque", "textures": { "all": "gravel.png" } },
+    {
+      "id": 12,
+      "name": "deepslate",
+      "render": "opaque",
+      "textures": { "top": "deepslate_top.png", "bottom": "deepslate_top.png", "side": "deepslate.png" }
+    },
+    { "id": 13, "name": "bedrock", "render": "opaque", "textures": { "all": "bedrock.png" } },
+    { "id": 14, "name": "coal_ore", "render": "opaque", "textures": { "all": "coal_ore.png" } },
+    { "id": 15, "name": "iron_ore", "render": "opaque", "textures": { "all": "iron_ore.png" } },
+    { "id": 16, "name": "gold_ore", "render": "opaque", "textures": { "all": "gold_ore.png" } },
+    { "id": 17, "name": "diamond_ore", "render": "opaque", "textures": { "all": "diamond_ore.png" } },
+    { "id": 18, "name": "redstone_ore", "render": "opaque", "textures": { "all": "redstone_ore.png" } },
+    { "id": 19, "name": "lapis_ore", "render": "opaque", "textures": { "all": "lapis_ore.png" } },
+    { "id": 20, "name": "emerald_ore", "render": "opaque", "textures": { "all": "emerald_ore.png" } },
+    { "id": 21, "name": "copper_ore", "render": "opaque", "textures": { "all": "copper_ore.png" } },
+    { "id": 22, "name": "deepslate_coal_ore", "render": "opaque", "textures": { "all": "deepslate_coal_ore.png" } },
+    { "id": 23, "name": "deepslate_iron_ore", "render": "opaque", "textures": { "all": "deepslate_iron_ore.png" } },
+    { "id": 24, "name": "deepslate_gold_ore", "render": "opaque", "textures": { "all": "deepslate_gold_ore.png" } },
+    { "id": 25, "name": "deepslate_diamond_ore", "render": "opaque", "textures": { "all": "deepslate_diamond_ore.png" } },
+    { "id": 26, "name": "deepslate_redstone_ore", "render": "opaque", "textures": { "all": "deepslate_redstone_ore.png" } },
+    { "id": 27, "name": "deepslate_lapis_ore", "render": "opaque", "textures": { "all": "deepslate_lapis_ore.png" } },
+    { "id": 28, "name": "deepslate_emerald_ore", "render": "opaque", "textures": { "all": "deepslate_emerald_ore.png" } },
+    { "id": 29, "name": "deepslate_copper_ore", "render": "opaque", "textures": { "all": "deepslate_copper_ore.png" } },
+    { "id": 30, "name": "oak_planks", "render": "opaque", "textures": { "all": "oak_planks.png" } },
+    {
+      "id": 31,
+      "name": "birch_log",
+      "render": "opaque",
+      "textures": { "top": "birch_log_top.png", "bottom": "birch_log_top.png", "side": "birch_log_side.png" }
+    },
+    { "id": 32, "name": "birch_leaves", "render": "cutout", "cull_same": false, "textures": { "all": "birch_leaves.png" } },
+    { "id": 33, "name": "birch_planks", "render": "opaque", "textures": { "all": "birch_planks.png" } },
+    {
+      "id": 34,
+      "name": "spruce_log",
+      "render": "opaque",
+      "textures": { "top": "spruce_log_top.png", "bottom": "spruce_log_top.png", "side": "spruce_log_side.png" }
+    },
+    { "id": 35, "name": "spruce_leaves", "render": "cutout", "cull_same": false, "textures": { "all": "spruce_leaves.png" } },
+    { "id": 36, "name": "spruce_planks", "render": "opaque", "textures": { "all": "spruce_planks.png" } },
+    {
+      "id": 37,
+      "name": "crafting_table",
+      "render": "opaque",
       "textures": {
-        "top": "oak_log_top.png",
-        "bottom": "oak_log_top.png",
-        "side": "oak_log_side.png"
+        "top": "crafting_table_top.png",
+        "bottom": "oak_planks.png",
+        "front": "crafting_table_front.png",
+        "back": "crafting_table_side.png",
+        "left": "crafting_table_side.png",
+        "right": "crafting_table_front.png"
       }
     },
+    { "id": 38, "name": "sugarcane", "render": "cutout", "cull_same": false, "textures": { "all": "sugarcane.png" } },
     {
-      "id": 7,
-      "name": "leaves",
-      "render": "cutout",
-      "cull_same": false,
-      "textures": { "all": "leaves.png" }
+      "id": 39,
+      "name": "farmland_dry",
+      "render": "opaque",
+      "textures": { "top": "farmland_dry_top.png", "bottom": "dirt.png", "side": "dirt.png" }
     },
     {
-      "id": 8,
-      "name": "glass",
-      "render": "cutout",
-      "cull_same": true,
-      "textures": { "all": "glass.png" }
+      "id": 40,
+      "name": "farmland_wet",
+      "render": "opaque",
+      "textures": { "top": "farmland_wet_top.png", "bottom": "dirt.png", "side": "dirt.png" }
     },
-    {
-      "id": 9,
-      "name": "water",
-      "render": "translucent",
-      "cull_same": true,
-      "textures": { "all": "water.png" }
-    }
+    { "id": 41, "name": "obsidian", "render": "opaque", "textures": { "all": "obsidian.png" } }
   ]
 }
 

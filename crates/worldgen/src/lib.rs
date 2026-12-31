@@ -1,23 +1,16 @@
 use rayon::prelude::*;
-use world::{
-    BLOCK_BRICK, BLOCK_DIRT, BLOCK_GLASS, BLOCK_GRASS, BLOCK_LEAVES, BLOCK_OAK_LOG, BLOCK_STONE,
-    BLOCK_WATER, BLOCK_WOOD, CHUNK_SIZE, ChunkData, ChunkPos, WORLD_HEIGHT_CHUNKS,
-};
+use world::{BLOCK_STONE, CHUNK_SIZE, ChunkData, ChunkPos, WORLD_HEIGHT_CHUNKS};
 
 pub type GeneratedColumn = ((i32, i32), Vec<(ChunkPos, Option<ChunkData>)>);
 
 const TOWER_BASE_Y: i32 = 32;
-/// Manual showcase stack placed at local `(0, z = 0)` from `y = 32` upwards in every column.
-const TOWER_BLOCKS: [u8; 9] = [
-    BLOCK_STONE,
-    BLOCK_GRASS,
-    BLOCK_DIRT,
-    BLOCK_WOOD,
-    BLOCK_BRICK,
-    BLOCK_OAK_LOG,
-    BLOCK_LEAVES,
-    BLOCK_GLASS,
-    BLOCK_WATER,
+/// 1 block + 2 air blocks = stride of 3.
+const TOWER_STRIDE: i32 = 3;
+/// Manual showcase stack IDs matching `assets/blocks.json` (1..=41).
+const TOWER_BLOCKS: [u8; 41] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+    22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41,
 ];
 
 // Fast deterministic integer hash for 2D grid coordinates (no allocations)
@@ -106,7 +99,7 @@ pub fn generate_stone_chunk(pos: ChunkPos, seed: u32) -> Option<ChunkData> {
 }
 
 /// Generates an entire vertical column of chunks, computing the 16x16 heightmap once.
-/// Also places a manual 1x1 block showcase tower starting at `y = 32` at local `(0, z = 0)`.
+/// Also places a manual 1x1 block showcase tower starting at `y = 32` with 2 air blocks between each.
 pub fn generate_column(cx: i32, cz: i32, seed: u32) -> Vec<(ChunkPos, Option<ChunkData>)> {
     let base_x = cx * CHUNK_SIZE as i32;
     let base_z = cz * CHUNK_SIZE as i32;
@@ -123,8 +116,8 @@ pub fn generate_column(cx: i32, cz: i32, seed: u32) -> Vec<(ChunkPos, Option<Chu
         }
     }
 
-    // WHY: Include the showcase tower top so upper chunks above low terrain aren't skipped as air.
-    let tower_top = TOWER_BASE_Y + TOWER_BLOCKS.len() as i32;
+    // WHY: Include the full spaced tower top so upper chunks above low terrain aren't skipped as air.
+    let tower_top = TOWER_BASE_Y + (TOWER_BLOCKS.len() as i32) * TOWER_STRIDE;
     let column_top = max_height.max(tower_top);
 
     let mut out = Vec::with_capacity(WORLD_HEIGHT_CHUNKS as usize);
@@ -151,9 +144,9 @@ pub fn generate_column(cx: i32, cz: i32, seed: u32) -> Vec<(ChunkPos, Option<Chu
             }
         }
 
-        // Manual 1x1 block tower starting at y = 32 upwards at local (0, z = 0)
+        // Manual 1x1 block tower starting at y = 32 with 2 air blocks between each block
         for (idx, &block_id) in TOWER_BLOCKS.iter().enumerate() {
-            let world_y = TOWER_BASE_Y + idx as i32;
+            let world_y = TOWER_BASE_Y + (idx as i32) * TOWER_STRIDE;
             if world_y >= base_y && world_y < base_y + CHUNK_SIZE as i32 {
                 chunk.set(0, (world_y - base_y) as usize, 0, block_id);
                 has_solid = true;
