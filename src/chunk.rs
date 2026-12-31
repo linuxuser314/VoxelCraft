@@ -243,3 +243,84 @@ pub fn mesh_chunk(chunk: &ChunkData) -> (Vec<PackedVertex>, Vec<u32>) {
 
     (vertices, indices)
 }
+
+// Fast deterministic integer hash for 2D grid coordinates (no allocations)
+#[inline]
+fn hash2d(x: i32, z: i32, seed: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(374_761_393)
+        ^ (z as u32).wrapping_mul(668_265_263)
+        ^ seed.wrapping_mul(1_442_695_041);
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    h ^= h >> 16;
+    // Map [0, u32::MAX] -> [0.0, 1.0]
+    (h as f32) / (u32::MAX as f32)
+}
+
+#[inline]
+fn fade(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+#[inline]
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + t * (b - a)
+}
+
+fn value_noise_2d(x: f32, z: f32, seed: u32) -> f32 {
+    let xi = x.floor() as i32;
+    let zi = z.floor() as i32;
+    let xf = fade(x - xi as f32);
+    let zf = fade(z - zi as f32);
+
+    let n00 = hash2d(xi, zi, seed);
+    let n10 = hash2d(xi + 1, zi, seed);
+    let n01 = hash2d(xi, zi + 1, seed);
+    let n11 = hash2d(xi + 1, zi + 1, seed);
+
+    let nx0 = lerp(n00, n10, xf);
+    let nx1 = lerp(n01, n11, xf);
+    lerp(nx0, nx1, zf)
+}
+
+/// Returns terrain height in world voxel units using 4-octave fBm.
+pub fn terrain_height(world_x: i32, world_z: i32, seed: u32) -> i32 {
+    let mut amplitude = 1.0;
+    let mut frequency = 0.04;
+    let mut sum = 0.0;
+    let mut norm = 0.0;
+
+    for octave in 0..4 {
+        let n = value_noise_2d(
+            world_x as f32 * frequency,
+            world_z as f32 * frequency,
+            seed.wrapping_add(octave * 1013),
+        );
+        sum += n * amplitude;
+        norm += amplitude;
+        amplitude *= 0.5;
+        frequency *= 2.0;
+    }
+
+    let h = sum / norm; // [0.0, 1.0]
+    // Keep height neatly inside our 16-high chunk for now (range: 2..=14)
+    (2.0 + h * 12.0).round() as i32
+}
+
+pub fn generate_stone_chunk(pos: ChunkPos, seed: u32) -> ChunkData {
+    let mut chunk = ChunkData::new(pos);
+    let base_x = pos.x * CHUNK_SIZE as i32;
+    let base_z = pos.z * CHUNK_SIZE as i32;
+
+    for z in 0..CHUNK_SIZE {
+        for x in 0..CHUNK_SIZE {
+            let world_x = base_x + x as i32;
+            let world_z = base_z + z as i32;
+            let height = terrain_height(world_x, world_z, seed).clamp(1, CHUNK_SIZE as i32);
+
+            for y in 0..height as usize {
+                chunk.set(x, y, z, 1); // 1 = stone
+            }
+        }
+    }
+    chunk
+}

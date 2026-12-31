@@ -2,6 +2,8 @@ mod camera;
 mod chunk;
 mod renderer;
 
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::KeyCode;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::{
@@ -19,6 +21,7 @@ struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     last_frame: Instant,
+    cursor_locked: bool,
 }
 
 impl App {
@@ -30,6 +33,7 @@ impl App {
             window: None,
             renderer: None,
             last_frame: Instant::now(),
+            cursor_locked: false,
         }
     }
 }
@@ -61,10 +65,42 @@ impl ApplicationHandler for App {
                     renderer.resize(new_size);
                 }
             }
+            WindowEvent::KeyboardInput { event, .. } => {
+    if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key {
+        let pressed = event.state == winit::event::ElementState::Pressed;
+        if code == KeyCode::Escape && pressed {
+            self.cursor_locked = false;
+            if let Some(window) = self.window.as_ref() {
+                let _ = window.set_cursor_grab(winit::window::CursorGrabMode::None);
+                window.set_cursor_visible(true);
+            }
+        }
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.camera.set_key(code, pressed);
+        }
+    }
+}
+WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+    if !self.cursor_locked {
+        self.cursor_locked = true;
+        if let Some(window) = self.window.as_ref() {
+            let _ = window
+                .set_cursor_grab(winit::window::CursorGrabMode::Locked)
+                .or_else(|_| window.set_cursor_grab(winit::window::CursorGrabMode::Confined));
+            window.set_cursor_visible(false);
+        }
+    }
+}
             WindowEvent::RedrawRequested => {
-                let now = Instant::now();
+                let now = std::time::Instant::now();
                 let dt = (now - self.last_frame).as_secs_f32().min(0.1);
                 self.last_frame = now;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.camera.update(dt);
+                }
+                if let Some(renderer) = self.renderer.as_mut() {
+                renderer.camera.update(dt);
+}
 
                 if let Some(renderer) = self.renderer.as_mut() {
                     match renderer.render(dt) {
@@ -85,11 +121,26 @@ impl ApplicationHandler for App {
             _ => {}
         }
     }
+    // Inside ApplicationHandler::device_event
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if self.cursor_locked {
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.camera.handle_mouse_delta(dx, dy);
+                }
+            }
+        }
+    }
 }
 
 fn main() {
     let event_loop = EventLoop::new().unwrap();
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App::new();
     event_loop.run_app(&mut app).unwrap();
 }

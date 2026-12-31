@@ -1,106 +1,103 @@
-use bytemuck::{Pod, Zeroable};
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct CameraUniform {
-    pub view_proj: [[f32; 4]; 4],
-}
+use glam::{Mat4, Vec3};
+use std::collections::HashSet;
+use winit::keyboard::KeyCode;
 
 pub struct Camera {
-    pub target: [f32; 3],
-    pub yaw: f32,
-    pub pitch: f32,
-    pub distance: f32,
-    pub aspect: f32,
+    pub position: Vec3,
+    pub yaw: f32,   // radians
+    pub pitch: f32, // radians
     pub fov_y: f32,
-    pub near: f32,
-    pub far: f32,
+    pub aspect: f32,
+    pub z_near: f32,
+    pub z_far: f32,
+    pub speed: f32,
+    pub sensitivity: f32,
+    pressed_keys: HashSet<KeyCode>,
 }
 
 impl Camera {
     pub fn new(aspect: f32) -> Self {
         Self {
-            target: [8.0, 2.5, 8.0],
-            yaw: 0.78,
-            pitch: 0.55,
-            distance: 22.0,
+            position: Vec3::new(8.0, 16.0, 26.0),
+            yaw: -std::f32::consts::FRAC_PI_2, // Looking toward -Z
+            pitch: -0.35,
+            fov_y: 60.0_f32.to_radians(),
             aspect,
-            fov_y: 50.0_f32.to_radians(),
-            near: 0.1,
-            far: 200.0,
+            z_near: 0.1,
+            z_far: 500.0,
+            speed: 12.0,
+            sensitivity: 0.0025,
+            pressed_keys: HashSet::new(),
         }
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        Vec3::new(
+            self.yaw.cos() * self.pitch.cos(),
+            self.pitch.sin(),
+            self.yaw.sin() * self.pitch.cos(),
+        )
+        .normalize()
+    }
+
+    pub fn set_key(&mut self, key: KeyCode, pressed: bool) {
+        if pressed {
+            self.pressed_keys.insert(key);
+        } else {
+            self.pressed_keys.remove(&key);
+        }
+    }
+
+    pub fn handle_mouse_delta(&mut self, dx: f64, dy: f64) {
+        self.yaw += dx as f32 * self.sensitivity;
+        self.pitch = (self.pitch - dy as f32 * self.sensitivity)
+            .clamp(-1.54, 1.54); // ~88° limit prevents gimbal flip
     }
 
     pub fn update(&mut self, dt: f32) {
-        self.yaw += 0.35 * dt;
-    }
+        let forward = self.forward();
+        // Horizontal forward for Minecraft-style flat WASD movement
+        let flat_forward = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
+        let right = flat_forward.cross(Vec3::Y).normalize_or_zero();
 
-    pub fn build_uniform(&self) -> CameraUniform {
-        let eye = [
-            self.target[0] + self.distance * self.pitch.cos() * self.yaw.sin(),
-            self.target[1] + self.distance * self.pitch.sin(),
-            self.target[2] + self.distance * self.pitch.cos() * self.yaw.cos(),
-        ];
-        let view = look_at(eye, self.target, [0.0, 1.0, 0.0]);
-        let proj = perspective(self.fov_y, self.aspect, self.near, self.far);
-        CameraUniform {
-            view_proj: mul_mat4(proj, view),
+        let mut velocity = Vec3::ZERO;
+        if self.pressed_keys.contains(&KeyCode::KeyW) { velocity += flat_forward; }
+        if self.pressed_keys.contains(&KeyCode::KeyS) { velocity -= flat_forward; }
+        if self.pressed_keys.contains(&KeyCode::KeyD) { velocity += right; }
+        if self.pressed_keys.contains(&KeyCode::KeyA) { velocity -= right; }
+        if self.pressed_keys.contains(&KeyCode::Space) { velocity += Vec3::Y; }
+        if self.pressed_keys.contains(&KeyCode::ShiftLeft) { velocity -= Vec3::Y; }
+
+        if velocity.length_squared() > 0.0 {
+            self.position += velocity.normalize() * self.speed * dt;
         }
     }
-}
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
+    pub fn build_view_proj(&self) -> Mat4 {
+        let f = self.forward();
+        let s = f.cross(Vec3::Y).normalize();
+        let u = s.cross(f);
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
+        let view = Mat4::from_cols(
+            glam::Vec4::new(s.x, u.x, -f.x, 0.0),
+            glam::Vec4::new(s.y, u.y, -f.y, 0.0),
+            glam::Vec4::new(s.z, u.z, -f.z, 0.0),
+            glam::Vec4::new(-s.dot(self.position), -u.dot(self.position), f.dot(self.position), 1.0),
+        );
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
+        let tan_half_fov = (self.fov_y * 0.5).tan();
+        let f_p = 1.0 / tan_half_fov;
+        let nf = 1.0 / (self.z_near - self.z_far);
+        let proj = Mat4::from_cols(
+            glam::Vec4::new(f_p / self.aspect, 0.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, f_p, 0.0, 0.0),
+            glam::Vec4::new(0.0, 0.0, self.z_far * nf, -1.0),
+            glam::Vec4::new(0.0, 0.0, self.z_near * self.z_far * nf, 0.0),
+        );
 
-fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let len = dot(v, v).sqrt();
-    [v[0] / len, v[1] / len, v[2] / len]
-}
-
-fn look_at(eye: [f32; 3], center: [f32; 3], up: [f32; 3]) -> [[f32; 4]; 4] {
-    let f = normalize(sub(center, eye));
-    let s = normalize(cross(f, up));
-    let u = cross(s, f);
-    [
-        [s[0], u[0], -f[0], 0.0],
-        [s[1], u[1], -f[1], 0.0],
-        [s[2], u[2], -f[2], 0.0],
-        [-dot(s, eye), -dot(u, eye), dot(f, eye), 1.0],
-    ]
-}
-
-fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> [[f32; 4]; 4] {
-    let f = 1.0 / (fov_y * 0.5).tan();
-    [
-        [f / aspect, 0.0, 0.0, 0.0],
-        [0.0, f, 0.0, 0.0],
-        [0.0, 0.0, far / (near - far), -1.0],
-        [0.0, 0.0, (far * near) / (near - far), 0.0],
-    ]
-}
-
-fn mul_mat4(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
-    let mut out = [[0.0; 4]; 4];
-    for c in 0..4 {
-        for r in 0..4 {
-            out[c][r] = a[0][r] * b[c][0]
-                + a[1][r] * b[c][1]
-                + a[2][r] * b[c][2]
-                + a[3][r] * b[c][3];
-        }
+        proj * view
     }
-    out
+    pub fn build_uniform(&self) -> [[f32; 4]; 4] {
+        self.build_view_proj().to_cols_array_2d()
+    }
 }

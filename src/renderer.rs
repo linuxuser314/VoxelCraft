@@ -9,6 +9,8 @@ const TILE_SIZE: u32 = 16;
 const NUM_TILES: u32 = 4;
 
 pub struct Renderer {
+
+    pub camera: Camera,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -16,7 +18,6 @@ pub struct Renderer {
     size: winit::dpi::PhysicalSize<u32>,
     pipeline: wgpu::RenderPipeline,
     depth_view: wgpu::TextureView,
-    camera: Camera,
     camera_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     vertex_buffer: wgpu::Buffer,
@@ -31,7 +32,12 @@ impl Renderer {
             backends: wgpu::Backends::PRIMARY,
             ..Default::default()
         });
-
+        let seed = 42;
+        let chunk = crate::chunk::generate_stone_chunk(
+            crate::chunk::ChunkPos { x: 0, y: 0, z: 0 },
+            seed,
+        );
+        let (vertices, indices) = crate::chunk::mesh_chunk(&chunk);
         let surface = instance.create_surface(window).unwrap();
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
