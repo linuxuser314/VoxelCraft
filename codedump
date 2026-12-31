@@ -1,1 +1,0 @@
-head -n 1000 src/*.rs > dump.txt

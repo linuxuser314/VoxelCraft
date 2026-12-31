@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OUT_FILE="dump.txt"
+: > "$OUT_FILE"
+
+file_count=0
+total_lines=0
+errors=0
+
+echo "=== Dumping project to $OUT_FILE ==="
+
+add_file() {
+    local path="$1"
+    if [[ ! -f "$path" ]]; then
+        printf "  [WARN]  Missing or not a file: %s\n" "$path" >&2
+        errors=$((errors + 1))
+        return
+    fi
+
+    local lines
+    lines=$(wc -l < "$path" | tr -d ' ')
+    {
+        printf '==> %s <==\n' "$path"
+        cat "$path"
+        printf '\n'
+    } >> "$OUT_FILE"
+
+    printf "  [COPIED] %s (%d lines)\n" "$path" "$lines"
+    file_count=$((file_count + 1))
+    total_lines=$((total_lines + lines))
+}
+
+# Root Cargo.toml if present
+[[ -f "Cargo.toml" ]] && add_file "Cargo.toml"
+
+# Gather source/config/shader files from src/ and crates/ (if they exist)
+search_dirs=()
+[[ -d "src" ]] && search_dirs+=("src")
+[[ -d "crates" ]] && search_dirs+=("crates")
+
+if [[ "${#search_dirs[@]}" -gt 0 ]]; then
+    while IFS= read -r file; do
+        add_file "$file"
+    done < <(
+        find "${search_dirs[@]}" -type f \
+            \( -name "*.rs" -o -name "*.wgsl" -o -name "*.toml" \) \
+            ! -path "*/target/*" \
+            ! -path "*/.git/*" \
+            | sort
+    )
+fi
+
+echo "=== Summary ==="
+echo "  Files copied: $file_count"
+echo "  Total lines:  $total_lines"
+echo "  Warnings:     $errors"
+echo "  Output:       $OUT_FILE"

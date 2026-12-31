@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Read from stdin if piped, otherwise pull from macOS clipboard (pbpaste)
+if [ -t 0 ]; then
+    if ! command -v pbpaste >/dev/null 2>&1; then
+        echo "ERROR: pbpaste not found. Pipe input instead: ./apply.sh < patch.txt" >&2
+        exit 1
+    fi
+    input=$(pbpaste)
+else
+    input=$(cat)
+fi
+
+current_file=""
+current_lines=0
+files_created=0
+files_updated=0
+dirs_created=0
+items_deleted=0
+errors=0
+tmp_file=""
+
+flush_file() {
+    if [[ -n "$current_file" && -n "$tmp_file" ]]; then
+        local status="UPDATED"
+        if [[ ! -e "$current_file" ]]; then
+            status="CREATED"
+            files_created=$((files_created + 1))
+        else
+            files_updated=$((files_updated + 1))
+        fi
+
+        if mkdir -p "$(dirname "$current_file")" && mv "$tmp_file" "$current_file"; then
+            printf "  [%s] %s (%d lines)\n" "$status" "$current_file" "$current_lines"
+        else
+            printf "  [ERROR]   Failed to write %s\n" "$current_file" >&2
+            rm -f "$tmp_file"
+            errors=$((errors + 1))
+        fi
+        current_file=""
+        tmp_file=""
+        current_lines=0
+    fi
+}
+
+echo "=== Applying changes ==="
+
+while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^\<\<\<FILE:\ *(.+)\>\>\>$ ]]; then
+        flush_file
+        current_file="${BASH_REMATCH[1]}"
+        tmp_file=$(mktemp)
+        current_lines=0
+    elif [[ "$line" == "<<<END_FILE>>>" ]]; then
+        if [[ -z "$current_file" ]]; then
+            echo "  [WARN]    Unexpected <<<END_FILE>>> with no open file" >&2
+        else
+            flush_file
+        fi
+    elif [[ "$line" =~ ^\<\<\<MKDIR:\ *(.+)\>\>\>$ ]]; then
+        flush_file
+        dir="${BASH_REMATCH[1]}"
+        if mkdir -p "$dir"; then
+            printf "  [MKDIR]   %s\n" "$dir"
+            dirs_created=$((dirs_created + 1))
+        else
+            printf "  [ERROR]   Failed to create directory %s\n" "$dir" >&2
+            errors=$((errors + 1))
+        fi
+    elif [[ "$line" =~ ^\<\<\<DELETE:\ *(.+)\>\>\>$ ]]; then
+        flush_file
+        target="${BASH_REMATCH[1]}"
+        if [[ -e "$target" ]]; then
+            if rm -rf "$target"; then
+                printf "  [DELETED] %s\n" "$target"
+                items_deleted=$((items_deleted + 1))
+            else
+                printf "  [ERROR]   Failed to delete %s\n" "$target" >&2
+                errors=$((errors + 1))
+            fi
+        else
+            printf "  [SKIP]    Delete target not found: %s\n" "$target"
+        fi
+    elif [[ -n "$current_file" ]]; then
+        printf '%s\n' "$line" >> "$tmp_file"
+        current_lines=$((current_lines + 1))
+    fi
+done <<< "$input"
+
+if [[ -n "$current_file" ]]; then
+    echo "  [ERROR]   Unclosed file block: $current_file (missing <<<END_FILE>>>)" >&2
+    rm -f "$tmp_file"
+    errors=$((errors + 1))
+fi
+
+echo "=== Summary ==="
+echo "  Created: $files_created file(s), $dirs_created dir(s)"
+echo "  Updated: $files_updated file(s)"
+echo "  Deleted: $items_deleted item(s)"
+echo "  Errors:  $errors"
+
+if [[ "$files_created" -eq 0 && "$files_updated" -eq 0 && "$dirs_created" -eq 0 && "$items_deleted" -eq 0 ]]; then
+    echo "No <<<FILE / MKDIR / DELETE>>> directives found." >&2
+    exit 1
+fi
+
+exit $((errors > 0 ? 1 : 0))
