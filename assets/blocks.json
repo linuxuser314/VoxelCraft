@@ -1,0 +1,70 @@
+{
+  "blocks": [
+    {
+      "id": 1,
+      "name": "stone",
+      "render": "opaque",
+      "textures": { "all": "stone.png" }
+    },
+    {
+      "id": 2,
+      "name": "grass",
+      "render": "opaque",
+      "textures": {
+        "top": "grass_top.png",
+        "bottom": "dirt.png",
+        "side": "grass_side.png"
+      }
+    },
+    {
+      "id": 3,
+      "name": "wood_planks",
+      "render": "opaque",
+      "textures": { "all": "wood_planks.png" }
+    },
+    {
+      "id": 4,
+      "name": "brick",
+      "render": "opaque",
+      "textures": { "all": "brick.png" }
+    },
+    {
+      "id": 5,
+      "name": "dirt",
+      "render": "opaque",
+      "textures": { "all": "dirt.png" }
+    },
+    {
+      "id": 6,
+      "name": "oak_log",
+      "render": "opaque",
+      "textures": {
+        "top": "oak_log_top.png",
+        "bottom": "oak_log_top.png",
+        "side": "oak_log_side.png"
+      }
+    },
+    {
+      "id": 7,
+      "name": "leaves",
+      "render": "cutout",
+      "cull_same": false,
+      "textures": { "all": "leaves.png" }
+    },
+    {
+      "id": 8,
+      "name": "glass",
+      "render": "cutout",
+      "cull_same": true,
+      "textures": { "all": "glass.png" }
+    },
+    {
+      "id": 9,
+      "name": "water",
+      "render": "translucent",
+      "cull_same": true,
+      "textures": { "all": "water.png" }
+    }
+  ]
+}
+

@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use world::{BLOCK_AIR, CHUNK_SIZE, ChunkData};
+use world::{BLOCK_AIR, BlockRegistry, CHUNK_SIZE, ChunkData, Face, RenderMode, ResolvedBlock};
 
 /// Packed vertex layout (8 bytes total):
 /// - `data`:
@@ -27,26 +27,83 @@ impl PackedVertex {
     }
 }
 
-/// Simple neighbor-culled face mesher for a single chunk.
-pub fn mesh_chunk(chunk: &ChunkData) -> (Vec<PackedVertex>, Vec<u32>) {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
+pub struct MeshBuffers {
+    pub vertices: Vec<PackedVertex>,
+    pub indices: Vec<u32>,
+}
 
-    // (dx, dy, dz, face_id, 4 corners in CCW order)
-    const FACES: [(i32, i32, i32, u32, [[u32; 3]; 4]); 6] = [
-        // +X
-        (1, 0, 0, 0, [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]]),
-        // -X
-        (-1, 0, 0, 1, [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]),
-        // +Y (top)
-        (0, 1, 0, 2, [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]]),
-        // -Y (bottom)
-        (0, -1, 0, 3, [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]),
-        // +Z
-        (0, 0, 1, 4, [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]),
-        // -Z
-        (0, 0, -1, 5, [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]),
+impl MeshBuffers {
+    fn new() -> Self {
+        Self {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
+
+    fn with_capacity(verts: usize, idxs: usize) -> Self {
+        Self {
+            vertices: Vec::with_capacity(verts),
+            indices: Vec::with_capacity(idxs),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+}
+
+pub struct ChunkMeshData {
+    pub opaque: MeshBuffers,
+    pub cutout: MeshBuffers,
+    pub translucent: MeshBuffers,
+}
+
+/// Optional orthogonal neighbors ordered by `Face::index()`:
+/// `[+X, -X, +Y, -Y, +Z, -Z]`.
+pub type ChunkNeighbors<'a> = [Option<&'a ChunkData>; 6];
+
+#[inline]
+fn should_render_face(
+    block: u8,
+    block_def: &ResolvedBlock,
+    neighbor: u8,
+    registry: &BlockRegistry,
+) -> bool {
+    if neighbor == BLOCK_AIR {
+        return true;
+    }
+    let neighbor_def = registry.get(neighbor);
+    if neighbor_def.render == RenderMode::Opaque {
+        return false;
+    }
+    if neighbor == block {
+        return !block_def.cull_same;
+    }
+    true
+}
+
+/// Cross-chunk neighbor-culled face mesher split into opaque, cutout, and translucent passes.
+pub fn mesh_chunk(
+    chunk: &ChunkData,
+    neighbors: ChunkNeighbors<'_>,
+    registry: &BlockRegistry,
+) -> ChunkMeshData {
+    let mut opaque = MeshBuffers::with_capacity(2048, 3072);
+    let mut cutout = MeshBuffers::new();
+    let mut translucent = MeshBuffers::new();
+
+    // 4 CCW quad corners per face, ordered to match `Face::ALL`.
+    const FACE_CORNERS: [(Face, [[u32; 3]; 4]); 6] = [
+        (Face::PosX, [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]]),
+        (Face::NegX, [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]),
+        (Face::PosY, [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]]),
+        (Face::NegY, [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]),
+        (Face::PosZ, [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]),
+        (Face::NegZ, [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]),
     ];
+
+    let max = CHUNK_SIZE as i32;
 
     for y in 0..CHUNK_SIZE {
         for z in 0..CHUNK_SIZE {
@@ -55,29 +112,45 @@ pub fn mesh_chunk(chunk: &ChunkData) -> (Vec<PackedVertex>, Vec<u32>) {
                 if block == BLOCK_AIR {
                     continue;
                 }
-                let tile = (block - 1) as u32;
+                let block_def = registry.get(block);
+                let target = match block_def.render {
+                    RenderMode::Opaque => &mut opaque,
+                    RenderMode::Cutout => &mut cutout,
+                    RenderMode::Translucent => &mut translucent,
+                };
 
-                for &(dx, dy, dz, face_id, corners) in &FACES {
+                for &(face, corners) in &FACE_CORNERS {
+                    let (dx, dy, dz) = face.offset();
                     let nx = x as i32 + dx;
                     let ny = y as i32 + dy;
                     let nz = z as i32 + dz;
 
-                    let is_air = if nx < 0
-                        || ny < 0
-                        || nz < 0
-                        || nx >= CHUNK_SIZE as i32
-                        || ny >= CHUNK_SIZE as i32
-                        || nz >= CHUNK_SIZE as i32
-                    {
-                        true
+                    let neighbor = if nx < 0 {
+                        neighbors[Face::NegX.index()]
+                            .map_or(BLOCK_AIR, |n| n.get(CHUNK_SIZE - 1, y, z))
+                    } else if nx >= max {
+                        neighbors[Face::PosX.index()].map_or(BLOCK_AIR, |n| n.get(0, y, z))
+                    } else if ny < 0 {
+                        neighbors[Face::NegY.index()]
+                            .map_or(BLOCK_AIR, |n| n.get(x, CHUNK_SIZE - 1, z))
+                    } else if ny >= max {
+                        neighbors[Face::PosY.index()].map_or(BLOCK_AIR, |n| n.get(x, 0, z))
+                    } else if nz < 0 {
+                        neighbors[Face::NegZ.index()]
+                            .map_or(BLOCK_AIR, |n| n.get(x, y, CHUNK_SIZE - 1))
+                    } else if nz >= max {
+                        neighbors[Face::PosZ.index()].map_or(BLOCK_AIR, |n| n.get(x, y, 0))
                     } else {
-                        chunk.get(nx as usize, ny as usize, nz as usize) == BLOCK_AIR
+                        chunk.get(nx as usize, ny as usize, nz as usize)
                     };
 
-                    if is_air {
-                        let base = vertices.len() as u32;
+                    if should_render_face(block, block_def, neighbor, registry) {
+                        // Default facing (`Face::PosZ`) until per-block orientation metadata is added.
+                        let tile = registry.face_tile(block, face, Face::PosZ);
+                        let face_id = face as u32;
+                        let base = target.vertices.len() as u32;
                         for (uv_idx, c) in corners.iter().enumerate() {
-                            vertices.push(PackedVertex::pack(
+                            target.vertices.push(PackedVertex::pack(
                                 x as u32 + c[0],
                                 y as u32 + c[1],
                                 z as u32 + c[2],
@@ -86,7 +159,7 @@ pub fn mesh_chunk(chunk: &ChunkData) -> (Vec<PackedVertex>, Vec<u32>) {
                                 tile,
                             ));
                         }
-                        indices.extend_from_slice(&[
+                        target.indices.extend_from_slice(&[
                             base,
                             base + 1,
                             base + 2,
@@ -100,5 +173,10 @@ pub fn mesh_chunk(chunk: &ChunkData) -> (Vec<PackedVertex>, Vec<u32>) {
         }
     }
 
-    (vertices, indices)
+    ChunkMeshData {
+        opaque,
+        cutout,
+        translucent,
+    }
 }
+

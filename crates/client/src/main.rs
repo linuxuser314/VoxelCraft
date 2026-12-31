@@ -19,7 +19,8 @@ use ui::{InputTarget, UiOverlay};
 
 const SEED: u32 = 42;
 const RENDER_DISTANCE: i32 = 16;
-const MAX_GPU_UPLOADS_PER_FRAME: usize = 16;
+const MAX_CHUNKS_INGESTED_PER_FRAME: usize = 64;
+const MAX_MESHES_PER_FRAME: usize = 32;
 
 struct App {
     server: ServerHandle,
@@ -59,12 +60,12 @@ impl App {
             });
         }
 
-        let mut uploads = 0;
-        while uploads < MAX_GPU_UPLOADS_PER_FRAME {
+        let mut ingested = 0;
+        while ingested < MAX_CHUNKS_INGESTED_PER_FRAME {
             match self.server.rx.try_recv() {
                 Ok(ServerToClient::ChunkLoaded(chunk)) => {
-                    renderer.upload_chunk(&chunk);
-                    uploads += 1;
+                    renderer.upload_chunk(*chunk);
+                    ingested += 1;
                 }
                 Ok(ServerToClient::ChunkUnloaded(pos)) => {
                     renderer.remove_chunk(pos);
@@ -72,6 +73,8 @@ impl App {
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }
+
+        renderer.flush_dirty_meshes(MAX_MESHES_PER_FRAME);
     }
 }
 
@@ -85,6 +88,10 @@ impl ApplicationHandler for App {
             let mut renderer = pollster::block_on(Renderer::new(window.clone()));
             renderer.camera.position.y = 48.0; // Start above the taller terrain
             renderer.camera.speed = 24.0;      // Faster fly speed for larger world
+            let view_dist = (RENDER_DISTANCE * CHUNK_SIZE as i32) as f32;
+            renderer.fog_end = view_dist;
+            renderer.fog_start = view_dist * 0.65;
+            renderer.camera.z_far = view_dist + 64.0;
             self.window = Some(window);
             self.renderer = Some(renderer);
             self.last_frame = Instant::now();

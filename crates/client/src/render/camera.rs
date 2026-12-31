@@ -1,6 +1,52 @@
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 use std::collections::HashSet;
 use winit::keyboard::KeyCode;
+
+pub struct Frustum {
+    planes: [Vec4; 6],
+}
+
+impl Frustum {
+    /// Extracts the 6 normalized clip-space planes (Gribb-Hartmann method) for WGPU `[0, 1]` depth.
+    pub fn from_view_proj(m: Mat4) -> Self {
+        let r0 = m.row(0);
+        let r1 = m.row(1);
+        let r2 = m.row(2);
+        let r3 = m.row(3);
+
+        let mut planes = [
+            r3 + r0, // Left
+            r3 - r0, // Right
+            r3 + r1, // Bottom
+            r3 - r1, // Top
+            r2,      // Near (0 <= z)
+            r3 - r2, // Far  (z <= w)
+        ];
+
+        for p in &mut planes {
+            let len = p.truncate().length();
+            if len > 0.0 {
+                *p /= len;
+            }
+        }
+
+        Self { planes }
+    }
+
+    /// Returns true if the axis-aligned bounding box intersects or lies inside the frustum.
+    #[inline]
+    pub fn intersects_aabb(&self, min: Vec3, max: Vec3) -> bool {
+        for p in &self.planes {
+            let px = if p.x >= 0.0 { max.x } else { min.x };
+            let py = if p.y >= 0.0 { max.y } else { min.y };
+            let pz = if p.z >= 0.0 { max.z } else { min.z };
+            if p.x * px + p.y * py + p.z * pz + p.w < 0.0 {
+                return false;
+            }
+        }
+        true
+    }
+}
 
 pub struct Camera {
     pub position: Vec3,
@@ -94,10 +140,10 @@ impl Camera {
         let u = s.cross(f);
 
         let view = Mat4::from_cols(
-            glam::Vec4::new(s.x, u.x, -f.x, 0.0),
-            glam::Vec4::new(s.y, u.y, -f.y, 0.0),
-            glam::Vec4::new(s.z, u.z, -f.z, 0.0),
-            glam::Vec4::new(
+            Vec4::new(s.x, u.x, -f.x, 0.0),
+            Vec4::new(s.y, u.y, -f.y, 0.0),
+            Vec4::new(s.z, u.z, -f.z, 0.0),
+            Vec4::new(
                 -s.dot(self.position),
                 -u.dot(self.position),
                 f.dot(self.position),
@@ -109,16 +155,12 @@ impl Camera {
         let f_p = 1.0 / tan_half_fov;
         let nf = 1.0 / (self.z_near - self.z_far);
         let proj = Mat4::from_cols(
-            glam::Vec4::new(f_p / self.aspect, 0.0, 0.0, 0.0),
-            glam::Vec4::new(0.0, f_p, 0.0, 0.0),
-            glam::Vec4::new(0.0, 0.0, self.z_far * nf, -1.0),
-            glam::Vec4::new(0.0, 0.0, self.z_near * self.z_far * nf, 0.0),
+            Vec4::new(f_p / self.aspect, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, f_p, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, self.z_far * nf, -1.0),
+            Vec4::new(0.0, 0.0, self.z_near * self.z_far * nf, 0.0),
         );
 
         proj * view
-    }
-
-    pub fn build_uniform(&self) -> [[f32; 4]; 4] {
-        self.build_view_proj().to_cols_array_2d()
     }
 }

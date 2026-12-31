@@ -1,0 +1,348 @@
+use rustc_hash::FxHashMap;
+use serde::Deserialize;
+use std::fs;
+use std::path::Path;
+
+pub const BLOCKS_JSON_PATH: &str = "assets/blocks.json";
+
+pub const BLOCK_AIR: u8 = 0;
+pub const BLOCK_STONE: u8 = 1;
+pub const BLOCK_GRASS: u8 = 2;
+pub const BLOCK_GRASS_DIRT: u8 = BLOCK_GRASS;
+pub const BLOCK_WOOD: u8 = 3;
+pub const BLOCK_BRICK: u8 = 4;
+pub const BLOCK_DIRT: u8 = 5;
+pub const BLOCK_OAK_LOG: u8 = 6;
+pub const BLOCK_LEAVES: u8 = 7;
+pub const BLOCK_GLASS: u8 = 8;
+pub const BLOCK_WATER: u8 = 9;
+
+/// Cardinal directions matching mesher face indices and shader shading:
+/// `0: +X`, `1: -X`, `2: +Y (top)`, `3: -Y (bottom)`, `4: +Z`, `5: -Z`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Face {
+    PosX = 0,
+    NegX = 1,
+    PosY = 2,
+    NegY = 3,
+    PosZ = 4,
+    NegZ = 5,
+}
+
+impl Face {
+    pub const ALL: [Face; 6] = [
+        Face::PosX,
+        Face::NegX,
+        Face::PosY,
+        Face::NegY,
+        Face::PosZ,
+        Face::NegZ,
+    ];
+
+    #[inline(always)]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    #[inline(always)]
+    pub const fn offset(self) -> (i32, i32, i32) {
+        match self {
+            Face::PosX => (1, 0, 0),
+            Face::NegX => (-1, 0, 0),
+            Face::PosY => (0, 1, 0),
+            Face::NegY => (0, -1, 0),
+            Face::PosZ => (0, 0, 1),
+            Face::NegZ => (0, 0, -1),
+        }
+    }
+}
+
+/// Per-face texture array layer indices in a block's local space:
+/// `[PosX (right), NegX (left), PosY (top), NegY (bottom), PosZ (front), NegZ (back)]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockFaceTiles {
+    pub faces: [u32; 6],
+}
+
+impl BlockFaceTiles {
+    pub const fn all(tile: u32) -> Self {
+        Self { faces: [tile; 6] }
+    }
+
+    pub const fn top_bottom_sides(top: u32, bottom: u32, side: u32) -> Self {
+        Self {
+            faces: [side, side, top, bottom, side, side],
+        }
+    }
+
+    pub const fn unique(
+        right: u32,
+        left: u32,
+        top: u32,
+        bottom: u32,
+        front: u32,
+        back: u32,
+    ) -> Self {
+        Self {
+            faces: [right, left, top, bottom, front, back],
+        }
+    }
+}
+
+/// Maps a world-space face into a block's local face space for any 6-way `facing`
+/// orientation (`facing == Face::PosZ` is the identity / default orientation).
+/// Enables blocks like observers, furnaces, and pistons with unique faces per side.
+#[inline]
+pub const fn world_face_to_local(world_face: Face, facing: Face) -> Face {
+    match facing {
+        Face::PosZ => world_face,
+        Face::NegZ => match world_face {
+            Face::PosX => Face::NegX,
+            Face::NegX => Face::PosX,
+            Face::PosY => Face::PosY,
+            Face::NegY => Face::NegY,
+            Face::PosZ => Face::NegZ,
+            Face::NegZ => Face::PosZ,
+        },
+        Face::PosX => match world_face {
+            Face::PosX => Face::PosZ,
+            Face::NegX => Face::NegZ,
+            Face::PosY => Face::PosY,
+            Face::NegY => Face::NegY,
+            Face::PosZ => Face::NegX,
+            Face::NegZ => Face::PosX,
+        },
+        Face::NegX => match world_face {
+            Face::PosX => Face::NegZ,
+            Face::NegX => Face::PosZ,
+            Face::PosY => Face::PosY,
+            Face::NegY => Face::NegY,
+            Face::PosZ => Face::PosX,
+            Face::NegZ => Face::NegX,
+        },
+        Face::PosY => match world_face {
+            Face::PosX => Face::PosX,
+            Face::NegX => Face::NegX,
+            Face::PosY => Face::PosZ,
+            Face::NegY => Face::NegZ,
+            Face::PosZ => Face::NegY,
+            Face::NegZ => Face::PosY,
+        },
+        Face::NegY => match world_face {
+            Face::PosX => Face::PosX,
+            Face::NegX => Face::NegX,
+            Face::PosY => Face::NegZ,
+            Face::NegY => Face::PosZ,
+            Face::PosZ => Face::PosY,
+            Face::NegZ => Face::NegY,
+        },
+    }
+}
+
+/// Transparency / render-pass classification configured per block in `blocks.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RenderMode {
+    /// Fully solid block; culls adjacent faces behind it.
+    #[default]
+    Opaque,
+    /// Alpha-tested cutout (e.g. leaves, glass); discards alpha < 0.5 and writes depth.
+    Cutout,
+    /// Alpha-blended translucent (e.g. water, tinted glass); drawn back-to-front without depth writes.
+    Translucent,
+}
+
+/// Flexible per-face texture specification parsed from `blocks.json`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum TextureSpec {
+    /// All 6 local faces specified individually (e.g. observers, furnaces).
+    Unique {
+        right: String,
+        left: String,
+        top: String,
+        bottom: String,
+        front: String,
+        back: String,
+    },
+    /// Top, bottom, and 4 side faces (e.g. grass, logs).
+    TopBottomSide {
+        top: String,
+        bottom: String,
+        side: String,
+    },
+    /// Single texture for all 6 faces: `{ "all": "stone.png" }`.
+    All { all: String },
+    /// Shorthand single texture string: `"stone.png"`.
+    Single(String),
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct BlockDef {
+    pub id: u8,
+    pub name: String,
+    #[serde(default)]
+    pub render: RenderMode,
+    /// Whether shared faces between two adjacent blocks of the exact same ID are culled.
+    /// Defaults to `true` for opaque/translucent blocks and `false` for cutout blocks.
+    #[serde(default)]
+    pub cull_same: Option<bool>,
+    pub textures: TextureSpec,
+}
+
+#[derive(Debug, Deserialize)]
+struct BlocksFile {
+    blocks: Vec<BlockDef>,
+}
+
+/// Compact runtime entry stored in a flat 256-slot table for O(1) meshing lookups.
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedBlock {
+    pub defined: bool,
+    pub render: RenderMode,
+    pub cull_same: bool,
+    pub tiles: BlockFaceTiles,
+}
+
+impl ResolvedBlock {
+    const UNDEFINED: Self = Self {
+        defined: false,
+        render: RenderMode::Opaque,
+        cull_same: true,
+        tiles: BlockFaceTiles::all(0),
+    };
+}
+
+/// Runtime block registry loaded from `assets/blocks.json`.
+/// Immutable after startup so Rayon meshing workers can share `&BlockRegistry` lock-free.
+pub struct BlockRegistry {
+    table: [ResolvedBlock; 256],
+    pub texture_files: Vec<String>,
+    pub definitions: Vec<BlockDef>,
+    by_name: FxHashMap<String, u8>,
+}
+
+impl BlockRegistry {
+    /// Loads and validates block definitions from a JSON file.
+    /// Panics if the file is missing, unreadable, malformed, or contains conflicting IDs/names.
+    pub fn load_from_file<P: AsRef<Path>>(path: P) -> Self {
+        let path = path.as_ref();
+        let raw = fs::read_to_string(path).unwrap_or_else(|e| {
+            panic!(
+                "Required block registry file '{}' could not be read: {e}",
+                path.display()
+            )
+        });
+        let parsed: BlocksFile = serde_json::from_str(&raw).unwrap_or_else(|e| {
+            panic!(
+                "Failed to parse block registry JSON '{}': {e}",
+                path.display()
+            )
+        });
+
+        assert!(
+            !parsed.blocks.is_empty(),
+            "Block registry '{}' must define at least one block",
+            path.display()
+        );
+
+        let mut table = [ResolvedBlock::UNDEFINED; 256];
+        let mut texture_files = Vec::new();
+        let mut tex_to_layer: FxHashMap<String, u32> = FxHashMap::default();
+        let mut by_name: FxHashMap<String, u8> = FxHashMap::default();
+
+        let mut intern_tex = |file: &str| -> u32 {
+            if let Some(&layer) = tex_to_layer.get(file) {
+                layer
+            } else {
+                let layer = texture_files.len() as u32;
+                texture_files.push(file.to_owned());
+                tex_to_layer.insert(file.to_owned(), layer);
+                layer
+            }
+        };
+
+        for def in &parsed.blocks {
+            assert!(
+                def.id != BLOCK_AIR,
+                "Block '{}' cannot use id 0 (reserved for air)",
+                def.name
+            );
+            assert!(
+                !table[def.id as usize].defined,
+                "Duplicate block id {} in '{}'",
+                def.id,
+                path.display()
+            );
+            assert!(
+                by_name.insert(def.name.clone(), def.id).is_none(),
+                "Duplicate block name '{}' in '{}'",
+                def.name,
+                path.display()
+            );
+
+            let tiles = match &def.textures {
+                TextureSpec::Single(f) | TextureSpec::All { all: f } => {
+                    BlockFaceTiles::all(intern_tex(f))
+                }
+                TextureSpec::TopBottomSide { top, bottom, side } => {
+                    BlockFaceTiles::top_bottom_sides(
+                        intern_tex(top),
+                        intern_tex(bottom),
+                        intern_tex(side),
+                    )
+                }
+                TextureSpec::Unique {
+                    right,
+                    left,
+                    top,
+                    bottom,
+                    front,
+                    back,
+                } => BlockFaceTiles::unique(
+                    intern_tex(right),
+                    intern_tex(left),
+                    intern_tex(top),
+                    intern_tex(bottom),
+                    intern_tex(front),
+                    intern_tex(back),
+                ),
+            };
+
+            let cull_same = def
+                .cull_same
+                .unwrap_or(!matches!(def.render, RenderMode::Cutout));
+
+            table[def.id as usize] = ResolvedBlock {
+                defined: true,
+                render: def.render,
+                cull_same,
+                tiles,
+            };
+        }
+
+        Self {
+            table,
+            texture_files,
+            definitions: parsed.blocks,
+            by_name,
+        }
+    }
+
+    #[inline(always)]
+    pub fn get(&self, block_id: u8) -> &ResolvedBlock {
+        &self.table[block_id as usize]
+    }
+
+    #[inline(always)]
+    pub fn face_tile(&self, block_id: u8, world_face: Face, facing: Face) -> u32 {
+        let local_face = world_face_to_local(world_face, facing);
+        self.table[block_id as usize].tiles.faces[local_face.index()]
+    }
+
+    pub fn id_by_name(&self, name: &str) -> Option<u8> {
+        self.by_name.get(name).copied()
+    }
+}
+

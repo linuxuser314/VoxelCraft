@@ -1,18 +1,8 @@
-use image::{RgbaImage, imageops};
-use std::fs;
+use image::imageops;
 use std::path::Path;
 
 pub const TILE_SIZE: u32 = 16;
 pub const TEXTURE_DIR: &str = "assets/block-textures";
-
-/// Ordered to match `(block_id - 1)` tile indices:
-/// 0 = stone, 1 = grass/dirt, 2 = wood planks, 3 = brick.
-pub const BLOCK_TEXTURE_FILES: [&str; 4] = [
-    "stone.png",
-    "grass_dirt.png",
-    "wood_planks.png",
-    "brick.png",
-];
 
 pub struct BlockTextures {
     pub view: wgpu::TextureView,
@@ -20,15 +10,13 @@ pub struct BlockTextures {
 }
 
 impl BlockTextures {
-    /// Loads 16x16 PNG block textures from `assets/block-textures/` (creating
-    /// default procedural PNGs if missing) and packs them into a mipmapped GPU `D2Array`.
-    pub fn load_or_create(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    /// Loads 16x16 PNG block textures listed by `BlockRegistry` from `assets/block-textures/`
+    /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
+    pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
         let dir = Path::new(TEXTURE_DIR);
-        if let Err(e) = fs::create_dir_all(dir) {
-            eprintln!("Warning: could not create {TEXTURE_DIR}: {e}");
-        }
-
-        let num_layers = BLOCK_TEXTURE_FILES.len() as u32;
+        // WHY: Keep at least 2 array layers so D2Array views remain valid on all GPU backends
+        // even if blocks.json only references a single texture.
+        let num_layers = (texture_files.len() as u32).max(2);
         let mip_level_count = TILE_SIZE.ilog2() + 1;
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -46,9 +34,9 @@ impl BlockTextures {
             view_formats: &[],
         });
 
-        for (layer_idx, file_name) in BLOCK_TEXTURE_FILES.iter().enumerate() {
+        for (layer_idx, file_name) in texture_files.iter().enumerate() {
             let path = dir.join(file_name);
-            let mut pixels = load_or_generate_tile(&path, layer_idx as u32);
+            let mut pixels = load_tile(&path);
             let mut w = TILE_SIZE;
             let mut h = TILE_SIZE;
 
@@ -107,17 +95,7 @@ impl BlockTextures {
     }
 }
 
-fn load_or_generate_tile(path: &Path, tile_idx: u32) -> Vec<u8> {
-    if !path.exists() {
-        let generated = generate_default_tile(tile_idx);
-        if let Some(img) = RgbaImage::from_raw(TILE_SIZE, TILE_SIZE, generated.clone()) {
-            if let Err(e) = img.save(path) {
-                eprintln!("Warning: failed to save default texture {}: {e}", path.display());
-            }
-        }
-        return generated;
-    }
-
+fn load_tile(path: &Path) -> Vec<u8> {
     match image::open(path) {
         Ok(img) => {
             let rgba = img.to_rgba8();
@@ -138,41 +116,24 @@ fn load_or_generate_tile(path: &Path, tile_idx: u32) -> Vec<u8> {
         }
         Err(e) => {
             eprintln!(
-                "Warning: failed to load {} ({e}), falling back to procedural tile",
+                "Warning: missing or unreadable texture '{}' ({e}) — using in-memory placeholder",
                 path.display()
             );
-            generate_default_tile(tile_idx)
+            missing_texture_tile()
         }
     }
 }
 
-fn generate_default_tile(tile_idx: u32) -> Vec<u8> {
+/// In-memory magenta/black checkerboard used when a PNG referenced in `blocks.json` is missing.
+fn missing_texture_tile() -> Vec<u8> {
     let mut pixels = vec![0u8; (TILE_SIZE * TILE_SIZE * 4) as usize];
     for y in 0..TILE_SIZE {
         for x in 0..TILE_SIZE {
-            let n = ((x * 37 + y * 91 + x * y * 13) & 0xF) as i16 - 8;
-            let rgba = match tile_idx {
-                0 => clamp_rgb(125 + n, 128 + n, 132 + n), // Stone
-                1 => {
-                    if y < 4 {
-                        clamp_rgb(76 + n, 158 + n, 68 + n) // Grass top strip
-                    } else {
-                        clamp_rgb(134 + n, 96 + n, 67 + n) // Dirt
-                    }
-                }
-                2 => {
-                    let seam = if y % 4 == 0 { -22 } else { 0 };
-                    clamp_rgb(176 + n + seam, 134 + n + seam, 82 + n + seam) // Wood planks
-                }
-                _ => {
-                    let row = y / 4;
-                    let mortar = y % 4 == 0 || (x + (row % 2) * 4) % 8 == 0;
-                    if mortar {
-                        clamp_rgb(192, 188, 178)
-                    } else {
-                        clamp_rgb(168 + n, 72 + n / 2, 58 + n / 2)
-                    }
-                }
+            let magenta = ((x / 4) + (y / 4)) % 2 == 0;
+            let rgba = if magenta {
+                [248, 0, 248, 255]
+            } else {
+                [20, 20, 20, 255]
             };
             let i = ((y * TILE_SIZE + x) * 4) as usize;
             pixels[i..i + 4].copy_from_slice(&rgba);
@@ -181,6 +142,7 @@ fn generate_default_tile(tile_idx: u32) -> Vec<u8> {
     pixels
 }
 
+/// Alpha-weighted 2x sRGB downsample so transparent pixels don't bleed dark edges into cutouts.
 fn downsample_srgb_2x(src: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
     let dst_w = (width / 2).max(1);
     let dst_h = (height / 2).max(1);
@@ -191,25 +153,34 @@ fn downsample_srgb_2x(src: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32
             let mut r = 0.0f32;
             let mut g = 0.0f32;
             let mut b = 0.0f32;
-            let mut a = 0.0f32;
+            let mut a_sum = 0.0f32;
+            let mut weight_sum = 0.0f32;
 
             for oy in 0..2 {
                 for ox in 0..2 {
                     let sx = (x * 2 + ox).min(width - 1);
                     let sy = (y * 2 + oy).min(height - 1);
                     let idx = ((sy * width + sx) * 4) as usize;
-                    r += srgb_to_linear(src[idx]);
-                    g += srgb_to_linear(src[idx + 1]);
-                    b += srgb_to_linear(src[idx + 2]);
-                    a += src[idx + 3] as f32;
+                    let alpha = src[idx + 3] as f32 / 255.0;
+                    r += srgb_to_linear(src[idx]) * alpha;
+                    g += srgb_to_linear(src[idx + 1]) * alpha;
+                    b += srgb_to_linear(src[idx + 2]) * alpha;
+                    weight_sum += alpha;
+                    a_sum += src[idx + 3] as f32;
                 }
             }
 
             let out = ((y * dst_w + x) * 4) as usize;
-            dst[out] = linear_to_srgb(r * 0.25);
-            dst[out + 1] = linear_to_srgb(g * 0.25);
-            dst[out + 2] = linear_to_srgb(b * 0.25);
-            dst[out + 3] = (a * 0.25).round().clamp(0.0, 255.0) as u8;
+            if weight_sum > 0.0 {
+                dst[out] = linear_to_srgb(r / weight_sum);
+                dst[out + 1] = linear_to_srgb(g / weight_sum);
+                dst[out + 2] = linear_to_srgb(b / weight_sum);
+            } else {
+                dst[out] = 0;
+                dst[out + 1] = 0;
+                dst[out + 2] = 0;
+            }
+            dst[out + 3] = (a_sum * 0.25).round().clamp(0.0, 255.0) as u8;
         }
     }
 
@@ -235,11 +206,3 @@ fn linear_to_srgb(l: f32) -> u8 {
     (s * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-fn clamp_rgb(r: i16, g: i16, b: i16) -> [u8; 4] {
-    [
-        r.clamp(0, 255) as u8,
-        g.clamp(0, 255) as u8,
-        b.clamp(0, 255) as u8,
-        255,
-    ]
-}

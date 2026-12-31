@@ -1,5 +1,8 @@
 struct Camera {
     view_proj: mat4x4<f32>,
+    cam_pos: vec4<f32>,    // xyz = camera world position
+    fog_params: vec4<f32>, // x = fog_start, y = fog_end
+    fog_color: vec4<f32>,  // rgb = sky/fog color (linear, matching clear color)
 };
 
 @group(0) @binding(0)
@@ -24,6 +27,7 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) tile: u32,
     @location(2) @interpolate(flat) shade: f32,
+    @location(3) horiz_dist: f32,
 };
 
 @vertex
@@ -53,12 +57,36 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.uv = uv;
     out.tile = in.tile;
     out.shade = shade;
+    out.horiz_dist = length(world_pos.xz - camera.cam_pos.xz);
     return out;
 }
 
+fn apply_fog(shaded: vec3<f32>, horiz_dist: f32) -> vec3<f32> {
+    let fog_factor = smoothstep(camera.fog_params.x, camera.fog_params.y, horiz_dist);
+    return mix(shaded, camera.fog_color.rgb, fog_factor);
+}
+
 @fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+fn fs_opaque(in: VertexOutput) -> @location(0) vec4<f32> {
     let sample_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
     let color = textureSample(block_textures, block_sampler, sample_uv, i32(in.tile));
-    return vec4<f32>(color.rgb * in.shade, color.a);
+    return vec4<f32>(apply_fog(color.rgb * in.shade, in.horiz_dist), 1.0);
 }
+
+@fragment
+fn fs_cutout(in: VertexOutput) -> @location(0) vec4<f32> {
+    let sample_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+    let color = textureSample(block_textures, block_sampler, sample_uv, i32(in.tile));
+    if color.a < 0.5 {
+        discard;
+    }
+    return vec4<f32>(apply_fog(color.rgb * in.shade, in.horiz_dist), 1.0);
+}
+
+@fragment
+fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
+    let sample_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+    let color = textureSample(block_textures, block_sampler, sample_uv, i32(in.tile));
+    return vec4<f32>(apply_fog(color.rgb * in.shade, in.horiz_dist), color.a);
+}
+

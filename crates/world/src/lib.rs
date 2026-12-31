@@ -1,13 +1,11 @@
+pub mod blocks;
+
+pub use blocks::*;
+
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 pub const WORLD_HEIGHT_CHUNKS: i32 = 4; // 4 * 16 = 64 blocks tall
 pub const AIR_CHUNK: u32 = u32::MAX;
-
-pub const BLOCK_AIR: u8 = 0;
-pub const BLOCK_STONE: u8 = 1;
-pub const BLOCK_GRASS_DIRT: u8 = 2;
-pub const BLOCK_WOOD: u8 = 3;
-pub const BLOCK_BRICK: u8 = 4;
 
 /// Compile-time selectable hasher:
 /// - Default (client / single-player): fast FxHashMap
@@ -126,3 +124,4 @@ impl World {
         }
     }
 }
+
