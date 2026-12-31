@@ -1,5 +1,3 @@
-const TILE_SIZE: u32 = 16u;
-
 struct Camera {
     view_proj: mat4x4<f32>,
 };
@@ -8,7 +6,10 @@ struct Camera {
 var<uniform> camera: Camera;
 
 @group(0) @binding(1)
-var atlas_tex: texture_2d<f32>;
+var block_textures: texture_2d_array<f32>;
+
+@group(0) @binding(2)
+var block_sampler: sampler;
 
 @group(1) @binding(0)
 var<uniform> chunk_offset: vec4<f32>;
@@ -40,10 +41,10 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
     // Simple directional face shading
     var shade = 1.0;
-    if face == 2u { shade = 1.0; }       // +Y top (brightest)
-    else if face == 3u { shade = 0.55; } // -Y bottom
+    if face == 2u { shade = 1.0; }                    // +Y top (brightest)
+    else if face == 3u { shade = 0.55; }              // -Y bottom
     else if face == 0u || face == 1u { shade = 0.85; } // ±X
-    else { shade = 0.72; }               // ±Z
+    else { shade = 0.72; }                            // ±Z
 
     let world_pos = vec3<f32>(x, y, z) + chunk_offset.xyz;
 
@@ -57,10 +58,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Exact integer texel coordinate inside the horizontal tile strip
-    let px = clamp(u32(in.uv.x * f32(TILE_SIZE)), 0u, TILE_SIZE - 1u);
-    let py = clamp(u32((1.0 - in.uv.y) * f32(TILE_SIZE)), 0u, TILE_SIZE - 1u);
-    let coord = vec2<i32>(i32(in.tile * TILE_SIZE + px), i32(py));
-    let color = textureLoad(atlas_tex, coord, 0);
-    return vec4<f32>(color.rgb * in.shade, 1.0);
+    let sample_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+    let color = textureSample(block_textures, block_sampler, sample_uv, i32(in.tile));
+    return vec4<f32>(color.rgb * in.shade, color.a);
 }

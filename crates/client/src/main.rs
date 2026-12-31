@@ -1,48 +1,48 @@
-mod camera;
-mod chunk;
-mod renderer;
+mod render;
+mod ui;
 
-use std::collections::HashSet;
+use server::{ClientToServer, ServerHandle, ServerToClient, spawn_local_server};
 use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 use winit::{
     application::ApplicationHandler,
-    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
-    window::{CursorGrabMode, Window, WindowId},
+    keyboard::PhysicalKey,
+    window::{Window, WindowId},
 };
+use world::CHUNK_SIZE;
 
-use chunk::{
-    CHUNK_SIZE, ChunkPos, WORLD_HEIGHT_CHUNKS, World, generate_stone_chunk,
-};
-use renderer::Renderer;
+use render::Renderer;
+use ui::{InputTarget, UiOverlay};
 
 const SEED: u32 = 42;
-const RENDER_DISTANCE: i32 = 16; // 9x9 chunk columns around camera
+const RENDER_DISTANCE: i32 = 16;
+const MAX_GPU_UPLOADS_PER_FRAME: usize = 16;
 
 struct App {
-    world: World,
+    server: ServerHandle,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
+    ui: UiOverlay,
     last_frame: Instant,
-    cursor_locked: bool,
-    loaded_columns: HashSet<(i32, i32)>,
+    last_player_chunk: Option<(i32, i32)>,
 }
 
 impl App {
     fn new() -> Self {
         Self {
-            world: World::new(),
+            server: spawn_local_server(SEED),
             window: None,
             renderer: None,
+            ui: UiOverlay::new(),
             last_frame: Instant::now(),
-            cursor_locked: false,
-            loaded_columns: HashSet::new(),
+            last_player_chunk: None,
         }
     }
 
-    fn stream_chunks(&mut self) {
+    fn sync_with_server(&mut self) {
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
@@ -50,29 +50,26 @@ impl App {
         let cam_cx = (renderer.camera.position.x / CHUNK_SIZE as f32).floor() as i32;
         let cam_cz = (renderer.camera.position.z / CHUNK_SIZE as f32).floor() as i32;
 
-        let mut generated = 0;
-        let max_columns_per_frame = 2;
+        if self.last_player_chunk != Some((cam_cx, cam_cz)) {
+            self.last_player_chunk = Some((cam_cx, cam_cz));
+            let _ = self.server.tx.send(ClientToServer::UpdatePlayerChunk {
+                cx: cam_cx,
+                cz: cam_cz,
+                render_distance: RENDER_DISTANCE,
+            });
+        }
 
-        for dz in -RENDER_DISTANCE..=RENDER_DISTANCE {
-            for dx in -RENDER_DISTANCE..=RENDER_DISTANCE {
-                if generated >= max_columns_per_frame {
-                    return;
+        let mut uploads = 0;
+        while uploads < MAX_GPU_UPLOADS_PER_FRAME {
+            match self.server.rx.try_recv() {
+                Ok(ServerToClient::ChunkLoaded(chunk)) => {
+                    renderer.upload_chunk(&chunk);
+                    uploads += 1;
                 }
-                let cx = cam_cx + dx;
-                let cz = cam_cz + dz;
-
-                if self.loaded_columns.insert((cx, cz)) {
-                    for cy in 0..WORLD_HEIGHT_CHUNKS {
-                        let pos = ChunkPos { x: cx, y: cy, z: cz };
-                        if let Some(chunk) = generate_stone_chunk(pos, SEED) {
-                            renderer.upload_chunk(&chunk);
-                            self.world.insert_chunk(chunk);
-                        } else {
-                            self.world.mark_air_chunk(pos);
-                        }
-                    }
-                    generated += 1;
+                Ok(ServerToClient::ChunkUnloaded(pos)) => {
+                    renderer.remove_chunk(pos);
                 }
+                Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }
     }
@@ -82,10 +79,10 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attrs = Window::default_attributes()
-                .with_title("VoxelCraft - Milestone 2 (Streaming)")
+                .with_title("VoxelCraft - Workspace Edition")
                 .with_inner_size(winit::dpi::LogicalSize::new(1024.0, 640.0));
             let window = Arc::new(event_loop.create_window(attrs).unwrap());
-            let mut renderer = pollster::block_on(Renderer::new(window.clone(), &self.world));
+            let mut renderer = pollster::block_on(Renderer::new(window.clone()));
             renderer.camera.position.y = 48.0; // Start above the taller terrain
             renderer.camera.speed = 24.0;      // Faster fly speed for larger world
             self.window = Some(window);
@@ -110,32 +107,20 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
-                    if code == KeyCode::Escape && pressed {
-                        self.cursor_locked = false;
-                        if let Some(window) = self.window.as_ref() {
-                            let _ = window.set_cursor_grab(CursorGrabMode::None);
-                            window.set_cursor_visible(true);
-                        }
-                    }
+                    let target = self.ui.handle_key(code, pressed, self.window.as_deref());
                     if let Some(renderer) = self.renderer.as_mut() {
-                        renderer.camera.set_key(code, pressed);
+                        match target {
+                            InputTarget::Game => renderer.camera.set_key(code, pressed),
+                            InputTarget::Ui => renderer.camera.clear_keys(),
+                        }
                     }
                 }
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if !self.cursor_locked {
-                    self.cursor_locked = true;
-                    if let Some(window) = self.window.as_ref() {
-                        let _ = window
-                            .set_cursor_grab(CursorGrabMode::Locked)
-                            .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
-                        window.set_cursor_visible(false);
-                    }
-                }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state == ElementState::Pressed;
+                let _target = self
+                    .ui
+                    .handle_mouse_button(button, pressed, self.window.as_deref());
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
@@ -146,10 +131,10 @@ impl ApplicationHandler for App {
                     renderer.camera.update(dt);
                 }
 
-                self.stream_chunks();
+                self.sync_with_server();
 
                 if let Some(renderer) = self.renderer.as_mut() {
-                    match renderer.render() {
+                    match renderer.render(&mut self.ui) {
                         Ok(_) => {}
                         Err(wgpu::SurfaceError::Lost) => {
                             if let Some(window) = self.window.as_ref() {
@@ -175,9 +160,9 @@ impl ApplicationHandler for App {
         event: DeviceEvent,
     ) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if self.cursor_locked {
+            if let Some((mdx, mdy)) = self.ui.filter_mouse_motion(dx, dy) {
                 if let Some(renderer) = self.renderer.as_mut() {
-                    renderer.camera.handle_mouse_delta(dx, dy);
+                    renderer.camera.handle_mouse_delta(mdx, mdy);
                 }
             }
         }

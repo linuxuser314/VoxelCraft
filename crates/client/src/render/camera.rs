@@ -48,10 +48,13 @@ impl Camera {
         }
     }
 
+    pub fn clear_keys(&mut self) {
+        self.pressed_keys.clear();
+    }
+
     pub fn handle_mouse_delta(&mut self, dx: f64, dy: f64) {
         self.yaw += dx as f32 * self.sensitivity;
-        self.pitch = (self.pitch - dy as f32 * self.sensitivity)
-            .clamp(-1.54, 1.54); // ~88° limit prevents gimbal flip
+        self.pitch = (self.pitch - dy as f32 * self.sensitivity).clamp(-1.54, 1.54);
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -61,12 +64,24 @@ impl Camera {
         let right = flat_forward.cross(Vec3::Y).normalize_or_zero();
 
         let mut velocity = Vec3::ZERO;
-        if self.pressed_keys.contains(&KeyCode::KeyW) { velocity += flat_forward; }
-        if self.pressed_keys.contains(&KeyCode::KeyS) { velocity -= flat_forward; }
-        if self.pressed_keys.contains(&KeyCode::KeyD) { velocity += right; }
-        if self.pressed_keys.contains(&KeyCode::KeyA) { velocity -= right; }
-        if self.pressed_keys.contains(&KeyCode::Space) { velocity += Vec3::Y; }
-        if self.pressed_keys.contains(&KeyCode::ShiftLeft) { velocity -= Vec3::Y; }
+        if self.pressed_keys.contains(&KeyCode::KeyW) {
+            velocity += flat_forward;
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyS) {
+            velocity -= flat_forward;
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyD) {
+            velocity += right;
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyA) {
+            velocity -= right;
+        }
+        if self.pressed_keys.contains(&KeyCode::Space) {
+            velocity += Vec3::Y;
+        }
+        if self.pressed_keys.contains(&KeyCode::ShiftLeft) {
+            velocity -= Vec3::Y;
+        }
 
         if velocity.length_squared() > 0.0 {
             self.position += velocity.normalize() * self.speed * dt;
@@ -82,7 +97,12 @@ impl Camera {
             glam::Vec4::new(s.x, u.x, -f.x, 0.0),
             glam::Vec4::new(s.y, u.y, -f.y, 0.0),
             glam::Vec4::new(s.z, u.z, -f.z, 0.0),
-            glam::Vec4::new(-s.dot(self.position), -u.dot(self.position), f.dot(self.position), 1.0),
+            glam::Vec4::new(
+                -s.dot(self.position),
+                -u.dot(self.position),
+                f.dot(self.position),
+                1.0,
+            ),
         );
 
         let tan_half_fov = (self.fov_y * 0.5).tan();
@@ -97,6 +117,7 @@ impl Camera {
 
         proj * view
     }
+
     pub fn build_uniform(&self) -> [[f32; 4]; 4] {
         self.build_view_proj().to_cols_array_2d()
     }

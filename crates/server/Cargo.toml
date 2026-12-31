@@ -1,0 +1,13 @@
+[package]
+name = "server"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+dos-resistant-hash = ["world/server"]
+
+[dependencies]
+world = { path = "../world" }
+worldgen = { path = "../worldgen" }
+rustc-hash.workspace = true

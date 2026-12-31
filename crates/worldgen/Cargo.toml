@@ -1,0 +1,8 @@
+[package]
+name = "worldgen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+world = { path = "../world" }
+rayon.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "world"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+server = []
+
+[dependencies]
+rustc-hash.workspace = true

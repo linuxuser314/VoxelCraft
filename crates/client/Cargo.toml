@@ -1,0 +1,23 @@
+[package]
+name = "client"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "VoxelCraft"
+path = "src/main.rs"
+
+[features]
+default = []
+dos-resistant-hash = ["world/server", "server/dos-resistant-hash"]
+
+[dependencies]
+world = { path = "../world" }
+server = { path = "../server" }
+bytemuck.workspace = true
+glam.workspace = true
+image.workspace = true
+pollster.workspace = true
+rustc-hash.workspace = true
+wgpu.workspace = true
+winit.workspace = true
