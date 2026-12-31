@@ -253,6 +253,14 @@ impl Renderer {
         }
     }
 
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    pub fn mark_column_loaded(&mut self, cx: i32, cz: i32) {
+        self.world.mark_column_loaded(cx, cz);
+    }
+
     /// Stores incoming chunk data and queues it + loaded orthogonal neighbors for meshing.
     pub fn upload_chunk(&mut self, chunk: ChunkData) {
         let pos = chunk.pos;
@@ -608,4 +616,3 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
     });
     tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
-

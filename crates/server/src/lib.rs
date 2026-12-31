@@ -18,6 +18,7 @@ pub enum ClientToServer {
 
 pub enum ServerToClient {
     ChunkLoaded(Box<ChunkData>),
+    ColumnLoaded { cx: i32, cz: i32 },
     ChunkUnloaded(ChunkPos),
 }
 
@@ -164,7 +165,7 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
 
         // 3. Generate the batch in parallel via worldgen (Rayon)
         let generated = worldgen::generate_columns_parallel(&batch, seed);
-        for (_col, chunks) in generated {
+        for ((cx, cz), chunks) in generated {
             for (pos, maybe_chunk) in chunks {
                 if let Some(chunk) = maybe_chunk {
                     world.insert_chunk(chunk);
@@ -177,6 +178,10 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
                 } else {
                     world.mark_air_chunk(pos);
                 }
+            }
+            world.mark_column_loaded(cx, cz);
+            if tx.send(ServerToClient::ColumnLoaded { cx, cz }).is_err() {
+                return;
             }
         }
     }
