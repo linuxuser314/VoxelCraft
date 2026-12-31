@@ -18,9 +18,9 @@ use render::Renderer;
 use ui::{InputTarget, UiOverlay};
 
 const SEED: u32 = 42;
-const RENDER_DISTANCE: i32 = 16;
-const MAX_CHUNKS_INGESTED_PER_FRAME: usize = 64;
-const MAX_MESHES_PER_FRAME: usize = 32;
+const RENDER_DISTANCE: i32 = 32;
+const MAX_CHUNKS_INGESTED_PER_FRAME: usize = 128;
+const MAX_MESHES_PER_FRAME: usize = 48;
 
 struct App {
     server: ServerHandle,
@@ -86,8 +86,8 @@ impl ApplicationHandler for App {
                 .with_inner_size(winit::dpi::LogicalSize::new(1024.0, 640.0));
             let window = Arc::new(event_loop.create_window(attrs).unwrap());
             let mut renderer = pollster::block_on(Renderer::new(window.clone()));
-            renderer.camera.position.y = 48.0; // Start above the taller terrain
-            renderer.camera.speed = 24.0;      // Faster fly speed for larger world
+            renderer.camera.position.y = 165.0; // Start above sea level (128) and rolling hills
+            renderer.camera.speed = 32.0;       // Faster fly speed for 256-tall world
             let view_dist = (RENDER_DISTANCE * CHUNK_SIZE as i32) as f32;
             renderer.fog_end = view_dist;
             renderer.fog_start = view_dist * 0.65;
@@ -182,3 +182,4 @@ fn main() {
     let mut app = App::new();
     event_loop.run_app(&mut app).unwrap();
 }
+

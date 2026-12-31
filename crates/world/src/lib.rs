@@ -4,7 +4,7 @@ pub use blocks::*;
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
-pub const WORLD_HEIGHT_CHUNKS: i32 = 12; // 12 * 16 = 192 blocks tall (fits spaced showcase tower)
+pub const WORLD_HEIGHT_CHUNKS: i32 = 16; // 16 * 16 = 256 blocks tall
 pub const AIR_CHUNK: u32 = u32::MAX;
 
 /// Compile-time selectable hasher:
