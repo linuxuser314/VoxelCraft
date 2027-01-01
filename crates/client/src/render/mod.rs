@@ -490,6 +490,10 @@ impl Renderer {
         &self.registry
     }
 
+    pub fn items(&self) -> &ItemRegistry {
+        &self.items
+    }
+
     pub fn set_target_highlight(&mut self, target: Option<([i32; 3], f32)>) {
         self.target_highlight = target;
     }

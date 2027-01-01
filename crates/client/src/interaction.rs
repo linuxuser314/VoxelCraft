@@ -22,7 +22,7 @@ pub struct RaycastHit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InteractionAction {
     BreakBlock { pos: [i32; 3] },
-    PlaceBlock { pos: [i32; 3], block_id: u8 },
+    PlaceBlock { pos: [i32; 3] },
     PickBlock { block_id: u8 },
 }
 
@@ -282,15 +282,12 @@ impl BlockInteractor {
             self.reset_mining();
         }
 
-        // 3. Right-click place from active hotbar slot
+        // 3. Right-click place from active hotbar slot (server resolves authoritative block ID)
         let want_place = self.right_held || right_pressed;
         if want_place && active_block_id != BLOCK_AIR {
             if let Some(hit) = self.current_target {
                 if hit.normal != [0, 0, 0] && (right_pressed || self.place_cooldown <= 0.0) {
-                    actions.push(InteractionAction::PlaceBlock {
-                        pos: hit.place_pos,
-                        block_id: active_block_id,
-                    });
+                    actions.push(InteractionAction::PlaceBlock { pos: hit.place_pos });
                     self.place_cooldown = PLACE_REPEAT_COOLDOWN;
                 }
             }

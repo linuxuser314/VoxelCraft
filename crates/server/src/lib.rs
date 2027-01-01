@@ -5,9 +5,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockRegistry, ChunkData, ChunkPos,
-    DROP_DEFAULT_PICKUP_DELAY, DropKind, DropPool, DropSnapshot, DropTable, DropUpdate, GameMode,
-    ITEMS_JSON_PATH, ItemRegistry, SpawnOutcome, StubPickupReceiver, VoxelSample,
-    WORLD_HEIGHT_CHUNKS, World, is_block_solid,
+    CreativeCatalogAction, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind, DropPool,
+    DropSnapshot, DropTable, DropUpdate, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter,
+    InventorySnapshot, ItemKind, ItemRegistry, PlayerInventory, SlotClickAction, SlotDelta,
+    SlotStack, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -22,22 +23,44 @@ pub enum ClientToServer {
         cz: i32,
         render_distance: i32,
     },
-    /// Authoritative torso center + mode for drop magnet attraction and pickup validation.
+    /// Authoritative torso center + look direction for drop attraction, pickup, and throwing.
     UpdatePlayerPos {
         pos: [f32; 3],
+        forward: [f32; 3],
+    },
+    SetGameMode {
         game_mode: GameMode,
+    },
+    SelectHotbarSlot {
+        slot: u8,
     },
     BreakBlock {
         pos: [i32; 3],
-        game_mode: GameMode,
     },
+    /// Places the block currently held in the server-authoritative active hotbar slot.
     PlaceBlock {
         pos: [i32; 3],
-        block_id: u8,
         player_aabb_min: [f32; 3],
         player_aabb_max: [f32; 3],
-        game_mode: GameMode,
     },
+    PickBlock {
+        block_id: u8,
+    },
+    InventoryClick {
+        slot: u8,
+        action: SlotClickAction,
+    },
+    InventoryDrop {
+        whole_stack: bool,
+    },
+    InventoryDropCursor {
+        whole_stack: bool,
+    },
+    InventoryClose,
+    CreativeCatalog {
+        action: CreativeCatalogAction,
+    },
+    CreativeClearInventory,
     Shutdown,
 }
 
@@ -50,6 +73,16 @@ pub enum ServerToClient {
     DropsUpdated(Vec<DropUpdate>),
     DropsRemoved(Vec<u64>),
     DropPickedUp { id: u64, kind: DropKind, count: u16 },
+    GameModeChanged(GameMode),
+    InventorySnapshot(InventorySnapshot),
+    InventoryDelta {
+        deltas: Vec<SlotDelta>,
+        cursor: Option<SlotStack>,
+        /// Only `Some` when the server actively changed the selected hotbar slot (e.g. pick-block).
+        selected_hotbar: Option<u8>,
+        xp_total: u64,
+        revision: u32,
+    },
 }
 
 pub struct ServerHandle {
@@ -90,9 +123,10 @@ struct ServerState {
     drop_table: DropTable,
     world: World,
     drops: DropPool,
-    pickup_receiver: StubPickupReceiver,
+    inventory: PlayerInventory,
     player_chunk: Option<(i32, i32)>,
     player_pos: Option<Vec3>,
+    player_forward: Vec3,
     player_game_mode: GameMode,
     render_distance: i32,
     rng_state: u64,
@@ -107,6 +141,21 @@ impl ServerState {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^= z >> 31;
         ((z >> 40) as f32) / ((1u32 << 24) as f32)
+    }
+
+    fn send_inventory_delta(
+        &self,
+        deltas: Vec<SlotDelta>,
+        selected_hotbar: Option<u8>,
+        tx: &Sender<ServerToClient>,
+    ) {
+        let _ = tx.send(ServerToClient::InventoryDelta {
+            deltas,
+            cursor: self.inventory.cursor(),
+            selected_hotbar,
+            xp_total: self.inventory.xp_total(),
+            revision: self.inventory.revision(),
+        });
     }
 
     fn spawn_drop_pop(
@@ -139,18 +188,69 @@ impl ServerState {
         }
     }
 
+    fn spawn_player_throw(
+        &mut self,
+        kind: ItemKind,
+        count: u8,
+        tx: &Sender<ServerToClient>,
+    ) {
+        if count == 0 {
+            return;
+        }
+        let Some(origin) = self.player_pos else {
+            return;
+        };
+        let forward = self.player_forward.normalize_or_zero();
+        let dir = if forward.length_squared() > 1e-4 {
+            forward
+        } else {
+            Vec3::NEG_Z
+        };
+        let spawn_pos = origin + Vec3::new(0.0, 0.35, 0.0) + dir * 0.45;
+        let jitter_x = (self.next_f32() * 2.0 - 1.0) * 0.25;
+        let jitter_z = (self.next_f32() * 2.0 - 1.0) * 0.25;
+        let vel = dir * 5.2 + Vec3::new(jitter_x, 1.8, jitter_z);
+        let bob_phase = self.next_f32() * std::f32::consts::TAU;
+
+        // WHY: Use a longer pickup delay on player-thrown drops so they clear the magnet radius.
+        match self.drops.spawn(
+            kind.to_drop_kind(),
+            spawn_pos,
+            vel,
+            count as u16,
+            DROP_THROW_PICKUP_DELAY,
+            bob_phase,
+            &self.items,
+        ) {
+            SpawnOutcome::Spawned(snap) => {
+                let _ = tx.send(ServerToClient::DropSpawned(snap));
+            }
+            SpawnOutcome::Merged(update) => {
+                let _ = tx.send(ServerToClient::DropsUpdated(vec![update]));
+            }
+        }
+    }
+
     fn tick_drops(&mut self, dt: f32, tx: &Sender<ServerToClient>) {
         if self.drops.is_empty() {
             return;
         }
+        let mut adapter = InventoryPickupAdapter::new(&mut self.inventory, &self.items);
         let events = self.drops.tick(
             dt,
             &self.world,
             &self.items,
             self.player_pos,
             self.player_game_mode,
-            &mut self.pickup_receiver,
+            &mut adapter,
         );
+        let inv_changed = adapter.changed;
+        let inv_deltas = if inv_changed {
+            adapter.take_deduped_deltas()
+        } else {
+            Vec::new()
+        };
+
         if !events.removed.is_empty() {
             let _ = tx.send(ServerToClient::DropsRemoved(events.removed));
         }
@@ -163,6 +263,9 @@ impl ServerState {
         }
         if !events.updated.is_empty() {
             let _ = tx.send(ServerToClient::DropsUpdated(events.updated));
+        }
+        if inv_changed {
+            self.send_inventory_delta(inv_deltas, None, tx);
         }
     }
 
@@ -178,42 +281,77 @@ impl ServerState {
                 self.render_distance = render_distance.max(1);
                 true
             }
-            ClientToServer::UpdatePlayerPos { pos, game_mode } => {
+            ClientToServer::UpdatePlayerPos { pos, forward } => {
                 self.player_pos = Some(Vec3::from_array(pos));
-                self.player_game_mode = game_mode;
+                self.player_forward = Vec3::from_array(forward);
                 true
             }
-            ClientToServer::BreakBlock { pos, game_mode } => {
-                self.handle_break_block(pos, game_mode, tx);
+            ClientToServer::SetGameMode { game_mode } => {
+                self.handle_set_game_mode(game_mode, tx);
+                true
+            }
+            ClientToServer::SelectHotbarSlot { slot } => {
+                self.inventory.select_hotbar(slot);
+                true
+            }
+            ClientToServer::BreakBlock { pos } => {
+                self.handle_break_block(pos, tx);
                 true
             }
             ClientToServer::PlaceBlock {
                 pos,
-                block_id,
                 player_aabb_min,
                 player_aabb_max,
-                game_mode,
             } => {
-                self.handle_place_block(
-                    pos,
-                    block_id,
-                    player_aabb_min,
-                    player_aabb_max,
-                    game_mode,
-                    tx,
-                );
+                self.handle_place_block(pos, player_aabb_min, player_aabb_max, tx);
+                true
+            }
+            ClientToServer::PickBlock { block_id } => {
+                self.handle_pick_block(block_id, tx);
+                true
+            }
+            ClientToServer::InventoryClick { slot, action } => {
+                self.handle_inventory_click(slot, action, tx);
+                true
+            }
+            ClientToServer::InventoryDrop { whole_stack } => {
+                self.handle_inventory_drop(whole_stack, tx);
+                true
+            }
+            ClientToServer::InventoryDropCursor { whole_stack } => {
+                self.handle_inventory_drop_cursor(whole_stack, tx);
+                true
+            }
+            ClientToServer::InventoryClose => {
+                self.handle_inventory_close(tx);
+                true
+            }
+            ClientToServer::CreativeCatalog { action } => {
+                self.handle_creative_catalog(action, tx);
+                true
+            }
+            ClientToServer::CreativeClearInventory => {
+                self.handle_creative_clear(tx);
                 true
             }
             ClientToServer::Shutdown => false,
         }
     }
 
-    fn handle_break_block(
-        &mut self,
-        pos: [i32; 3],
-        game_mode: GameMode,
-        tx: &Sender<ServerToClient>,
-    ) {
+    fn handle_set_game_mode(&mut self, game_mode: GameMode, tx: &Sender<ServerToClient>) {
+        if self.player_game_mode == game_mode {
+            return;
+        }
+        self.player_game_mode = game_mode;
+        // Return any held cursor item cleanly if entering Spectator mode.
+        if game_mode == GameMode::Spectator {
+            self.handle_inventory_close(tx);
+        }
+        let _ = tx.send(ServerToClient::GameModeChanged(game_mode));
+    }
+
+    fn handle_break_block(&mut self, pos: [i32; 3], tx: &Sender<ServerToClient>) {
+        let game_mode = self.player_game_mode;
         if game_mode == GameMode::Spectator {
             return;
         }
@@ -255,18 +393,26 @@ impl ServerState {
     fn handle_place_block(
         &mut self,
         pos: [i32; 3],
-        block_id: u8,
         player_aabb_min: [f32; 3],
         player_aabb_max: [f32; 3],
-        game_mode: GameMode,
         tx: &Sender<ServerToClient>,
     ) {
+        let game_mode = self.player_game_mode;
         if game_mode == GameMode::Spectator {
             return;
         }
+
+        // WHY: Server derives placed block solely from the authoritative selected hotbar slot.
+        let Some(selected) = self.inventory.selected_stack() else {
+            return;
+        };
+        let Some(block_id) = selected.kind.block_id() else {
+            return;
+        };
         if block_id == BLOCK_AIR || !self.registry.get(block_id).defined {
             return;
         }
+
         let [wx, wy, wz] = pos;
         let VoxelSample::Loaded(existing) = self.world.sample_block(wx, wy, wz) else {
             return;
@@ -295,6 +441,96 @@ impl ServerState {
         if self.world.set_block(wx, wy, wz, block_id) {
             let _ = tx.send(ServerToClient::BlockChanged { pos, block_id });
             self.drops.wake_near_block(wx, wy, wz);
+
+            if game_mode == GameMode::Survival {
+                if let Some(delta) = self.inventory.consume_selected_block(block_id) {
+                    self.send_inventory_delta(vec![delta], None, tx);
+                }
+            }
+        }
+    }
+
+    fn handle_pick_block(&mut self, block_id: u8, tx: &Sender<ServerToClient>) {
+        let (changed, deltas, selected_changed) = self.inventory.pick_block(
+            block_id,
+            self.player_game_mode,
+            &self.registry,
+            &self.items,
+        );
+        if changed {
+            let selected = selected_changed.then_some(self.inventory.selected_hotbar());
+            self.send_inventory_delta(deltas, selected, tx);
+        }
+    }
+
+    fn handle_inventory_click(
+        &mut self,
+        slot: u8,
+        action: SlotClickAction,
+        tx: &Sender<ServerToClient>,
+    ) {
+        let (changed, deltas) =
+            self.inventory
+                .click_slot(slot, action, self.player_game_mode, &self.items);
+        if changed {
+            self.send_inventory_delta(deltas, None, tx);
+        }
+    }
+
+    fn handle_inventory_drop(&mut self, whole_stack: bool, tx: &Sender<ServerToClient>) {
+        if self.player_game_mode == GameMode::Spectator {
+            return;
+        }
+        let slot = self.inventory.selected_hotbar();
+        if let Some((kind, count, delta)) = self.inventory.drop_from_slot(slot, whole_stack) {
+            self.spawn_player_throw(kind, count, tx);
+            self.send_inventory_delta(vec![delta], None, tx);
+        }
+    }
+
+    fn handle_inventory_drop_cursor(&mut self, whole_stack: bool, tx: &Sender<ServerToClient>) {
+        if self.player_game_mode == GameMode::Spectator {
+            return;
+        }
+        if let Some((kind, count)) = self.inventory.drop_cursor(whole_stack) {
+            self.spawn_player_throw(kind, count, tx);
+            self.send_inventory_delta(Vec::new(), None, tx);
+        }
+    }
+
+    fn handle_inventory_close(&mut self, tx: &Sender<ServerToClient>) {
+        let (overflow, deltas, changed) = self.inventory.return_cursor_to_inventory(&self.items);
+        if let Some((kind, count)) = overflow {
+            self.spawn_player_throw(kind, count, tx);
+        }
+        if changed {
+            self.send_inventory_delta(deltas, None, tx);
+        }
+    }
+
+    fn handle_creative_catalog(
+        &mut self,
+        action: CreativeCatalogAction,
+        tx: &Sender<ServerToClient>,
+    ) {
+        if self.player_game_mode != GameMode::Creative {
+            return;
+        }
+        let (changed, deltas) =
+            self.inventory
+                .creative_catalog(action, &self.registry, &self.items);
+        if changed {
+            self.send_inventory_delta(deltas, None, tx);
+        }
+    }
+
+    fn handle_creative_clear(&mut self, tx: &Sender<ServerToClient>) {
+        if self.player_game_mode != GameMode::Creative {
+            return;
+        }
+        let (changed, deltas) = self.inventory.clear_all();
+        if changed {
+            self.send_inventory_delta(deltas, None, tx);
         }
     }
 }
@@ -310,13 +546,20 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         drop_table,
         world: World::new(),
         drops: DropPool::new(),
-        pickup_receiver: StubPickupReceiver::default(),
+        inventory: PlayerInventory::with_starter_hotbar(),
         player_chunk: None,
         player_pos: None,
-        player_game_mode: GameMode::Survival,
+        player_forward: Vec3::NEG_Z,
+        // Start in Creative to match spawn hover at y=165; client can cycle via SetGameMode.
+        player_game_mode: GameMode::Creative,
         render_distance: 16,
         rng_state: (seed as u64) ^ 0xA076_1D64_78BD_642F,
     };
+
+    // Push authoritative initial game mode & inventory snapshot immediately on session start.
+    let _ = tx.send(ServerToClient::GameModeChanged(state.player_game_mode));
+    let _ = tx.send(ServerToClient::InventorySnapshot(state.inventory.snapshot()));
+
     let mut loaded_columns: FxHashSet<(i32, i32)> = FxHashSet::default();
     let mut next_tick = Instant::now() + SERVER_TICK_DURATION;
 

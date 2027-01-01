@@ -7,6 +7,7 @@ use crate::{
 
 pub const DROP_DESPAWN_SECS: f32 = 300.0; // 5 minutes
 pub const DROP_DEFAULT_PICKUP_DELAY: f32 = 0.4;
+pub const DROP_THROW_PICKUP_DELAY: f32 = 1.25;
 pub const DROP_GRAVITY: f32 = -20.0;
 pub const DROP_TERMINAL_VEL: f32 = -30.0;
 pub const DROP_HALF_EXTENT: f32 = 0.125; // 0.25^3 world-unit collision box
@@ -92,15 +93,16 @@ pub struct DropTickEvents {
     pub picked_up: Vec<DropPickupEvent>,
 }
 
-/// Integration hook for future player inventory & XP bar systems.
+/// Integration hook for player inventory & XP absorption.
 /// Returns the leftover count that could NOT be accepted (`0` = fully absorbed).
-// KEEP: Inventory management is intentionally decoupled behind this trait for upcoming inventory work.
 pub trait PickupReceiver {
+    /// Returns `false` when the receiver has no capacity for `kind`, suppressing magnet attraction.
+    fn can_accept(&self, kind: DropKind) -> bool;
     fn on_pickup(&mut self, kind: DropKind, count: u16) -> u16;
 }
 
-/// Placeholder receiver that accepts all picked-up items/blocks/XP until inventory exists.
-// KEEP: Replace with real player inventory/XP state when inventory management is implemented.
+/// Placeholder receiver useful for standalone tests that accept all drops.
+// KEEP: Preserved as a lightweight receiver for headless drop-physics tests.
 #[derive(Default, Debug)]
 pub struct StubPickupReceiver {
     pub total_items_picked: u64,
@@ -108,6 +110,10 @@ pub struct StubPickupReceiver {
 }
 
 impl PickupReceiver for StubPickupReceiver {
+    fn can_accept(&self, _kind: DropKind) -> bool {
+        true
+    }
+
     fn on_pickup(&mut self, kind: DropKind, count: u16) -> u16 {
         match kind {
             DropKind::Xp => self.total_xp_picked += count as u64,
@@ -448,7 +454,12 @@ impl DropPool {
 
             // 2. Player attraction & pickup
             let mut pulled = false;
-            if can_pickup && self.entities[i].pickup_delay <= 0.0 {
+            if can_pickup
+                && self.entities[i].pickup_delay <= 0.0
+                // WHY: Guard magnet + pickup when the player's inventory has no room for this kind
+                // so full inventories never drag uncollectible drops around the player.
+                && receiver.can_accept(self.entities[i].kind)
+            {
                 let target = player_pos.unwrap();
                 let to_player = target - self.entities[i].pos;
                 let dist_sq = to_player.length_squared();

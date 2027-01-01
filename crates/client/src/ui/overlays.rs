@@ -1,9 +1,14 @@
-use egui::{Align2, Color32, CornerRadius, FontId, Id, LayerId, Margin, Order, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Id, Key, LayerId, Margin, Order, Pos2, Rect, RichText,
+    Stroke, StrokeKind, Vec2,
+};
 use std::time::{Duration, Instant};
-use world::{BLOCK_AIR, CHUNK_SIZE};
+use world::{
+    CHUNK_SIZE, CreativeCatalogAction, GameMode, ItemKind, SlotClickAction, SlotStack,
+};
 
-use super::hud::draw_block_swatch;
-use super::{ActiveScreen, UiState};
+use super::hud::draw_slot_stack;
+use super::{ActiveScreen, CreativeTab, UiCommand, UiState};
 use crate::telemetry::{DebugMetrics, cardinal_from_yaw, format_bytes};
 
 const CHAT_FADE_AFTER: Duration = Duration::from_secs(8);
@@ -97,10 +102,15 @@ pub fn draw_debug_overlay(ctx: &egui::Context, state: &UiState, m: &DebugMetrics
             on_off(m.in_water)
         ),
         format!(
-            "Speed: {:.2} b/s  |  Hotbar: {}/9 ({})",
+            "Speed: {:.2} b/s  |  Hotbar: {}/9 ({})  |  XP: {}",
             speed,
             m.hotbar_slot + 1,
-            state.active_block_name
+            if state.active_item_name.is_empty() {
+                "empty"
+            } else {
+                &state.active_item_name
+            },
+            state.inventory.xp_total()
         ),
         target_line,
     ];
@@ -286,12 +296,22 @@ pub fn draw_chat_overlay(ctx: &egui::Context, state: &mut UiState) {
     }
 }
 
-/// Renders the `E` inventory mockup (visual layout only — no item interactions wired yet).
-pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayActions {
+/// Renders the server-authoritative `E` inventory UI:
+/// - Survival: 3x9 main storage + 1x9 hotbar (plus WIP armor/crafting placeholders).
+/// - Creative: side-by-side Creative Catalog (left) + Player Inventory (right).
+pub fn draw_inventory_overlay(ctx: &egui::Context, state: &mut UiState) -> OverlayActions {
     let mut actions = OverlayActions::default();
     draw_modal_backdrop(ctx, "voxel_inv_backdrop", 135);
 
-    egui::Area::new(Id::new("voxel_inventory_panel"))
+    let shift_down = ctx.input(|i| i.modifiers.shift);
+    let hotbar_swap_key = if ctx.wants_keyboard_input() {
+        None
+    } else {
+        pressed_hotbar_key(ctx)
+    };
+    let mut hovered_tooltip: Option<(ItemKind, Option<u8>)> = None;
+
+    let area_resp = egui::Area::new(Id::new("voxel_inventory_panel"))
         .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
@@ -302,16 +322,19 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
                 .corner_radius(CornerRadius::same(2));
 
             panel_frame.show(ui, |ui| {
-                let slot_px = 34.0;
+                let slot_px = 36.0;
                 let gap = 3.0;
-                let grid_w = 9.0 * slot_px + 8.0 * gap;
-                ui.set_min_width(grid_w);
 
                 // Header bar
                 ui.horizontal(|ui| {
+                    let title = match state.game_mode {
+                        GameMode::Creative => "Creative Catalog & Inventory",
+                        GameMode::Survival => "Inventory (Survival)",
+                        GameMode::Spectator => "Inventory (Spectator)",
+                    };
                     ui.label(
-                        RichText::new(format!("Inventory ({})", state.game_mode.label()))
-                            .color(Color32::from_rgb(45, 45, 45))
+                        RichText::new(title)
+                            .color(Color32::from_rgb(40, 40, 44))
                             .strong()
                             .size(15.0),
                     );
@@ -320,132 +343,495 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
                             actions.resume_game = true;
                         }
                         ui.label(
-                            RichText::new("WIP — visual only")
-                                .color(Color32::from_rgb(95, 95, 95))
-                                .size(11.5),
+                            RichText::new("LMB: Take/Place  •  RMB: Half/1  •  Shift+LMB: Quick Move")
+                                .color(Color32::from_rgb(80, 80, 86))
+                                .size(11.0),
                         );
                     });
                 });
 
                 ui.add_space(8.0);
 
-                // Top section: Armor column + Player preview box + 2x2 Crafting grid -> Output
-                ui.horizontal(|ui| {
-                    // 4 Armor slots
-                    ui.vertical(|ui| {
-                        for label in ["H", "C", "L", "B"] {
-                            draw_inventory_slot(ui, slot_px, Some(label), BLOCK_AIR, false);
-                            ui.add_space(gap);
-                        }
-                    });
-
-                    ui.add_space(8.0);
-
-                    // Dark player preview box
-                    let (preview_rect, _) = ui.allocate_exact_size(
-                        Vec2::new(82.0, 4.0 * slot_px + 3.0 * gap),
-                        egui::Sense::hover(),
-                    );
-                    let p = ui.painter();
-                    p.rect_filled(preview_rect, CornerRadius::ZERO, Color32::from_rgb(20, 20, 24));
-                    p.rect_stroke(
-                        preview_rect,
-                        CornerRadius::ZERO,
-                        Stroke::new(1.5_f32, Color32::from_rgb(70, 70, 76)),
-                        StrokeKind::Inside,
-                    );
-                    p.text(
-                        preview_rect.center(),
-                        Align2::CENTER_CENTER,
-                        "PLAYER",
-                        FontId::monospace(11.5),
-                        Color32::from_rgb(130, 136, 148),
-                    );
-
-                    ui.add_space(20.0);
-
-                    // 2x2 Crafting + arrow + result slot
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("Crafting")
-                                .color(Color32::from_rgb(60, 60, 60))
-                                .size(12.0),
+                if state.game_mode == GameMode::Creative {
+                    // Side-by-side Creative Catalog (left) + Player Inventory (right)
+                    ui.horizontal_top(|ui| {
+                        draw_creative_catalog_pane(
+                            ui,
+                            state,
+                            slot_px,
+                            gap,
+                            shift_down,
+                            &mut hovered_tooltip,
                         );
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
-                                    ui.add_space(gap);
-                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
-                                });
-                                ui.add_space(gap);
-                                ui.horizontal(|ui| {
-                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
-                                    ui.add_space(gap);
-                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
-                                });
-                            });
-                            ui.add_space(10.0);
+
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(12.0);
+
+                        ui.vertical(|ui| {
                             ui.label(
-                                RichText::new("→")
-                                    .color(Color32::from_rgb(65, 65, 65))
-                                    .size(22.0)
-                                    .strong(),
+                                RichText::new("Player Inventory")
+                                    .color(Color32::from_rgb(50, 50, 55))
+                                    .strong()
+                                    .size(13.0),
                             );
+                            ui.add_space(6.0);
+                            draw_player_storage_and_hotbar(
+                                ui,
+                                state,
+                                slot_px,
+                                gap,
+                                shift_down,
+                                hotbar_swap_key,
+                                &mut hovered_tooltip,
+                            );
+
                             ui.add_space(10.0);
-                            draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
+
+                            // Creative utilities: Trash cursor + Clear All
+                            ui.horizontal(|ui| {
+                                let trash_btn = egui::Button::new(
+                                    RichText::new("Trash Held").color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(148, 52, 52));
+                                if ui.add_sized([110.0, 26.0], trash_btn).clicked()
+                                    && state.inventory.cursor().is_some()
+                                {
+                                    state.pending_commands.push(UiCommand::CreativeCatalog(
+                                        CreativeCatalogAction::TrashCursor,
+                                    ));
+                                }
+
+                                ui.add_space(6.0);
+
+                                let clear_btn = egui::Button::new(
+                                    RichText::new("Clear Inventory").color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(90, 92, 100));
+                                if ui.add_sized([120.0, 26.0], clear_btn).clicked() {
+                                    state
+                                        .pending_commands
+                                        .push(UiCommand::CreativeClearInventory);
+                                }
+                            });
                         });
                     });
-                });
+                } else {
+                    // Survival layout: Armor/Preview/2x2 Crafting (WIP) + interactive 3x9 & 1x9
+                    let grid_w = 9.0 * slot_px + 8.0 * gap;
+                    ui.set_min_width(grid_w);
 
-                ui.add_space(10.0);
-
-                // Main 3x9 storage grid
-                for _row in 0..3 {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::splat(gap);
-                        for _col in 0..9 {
-                            draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
-                        }
-                    });
-                    ui.add_space(gap);
-                }
+                        // WIP: Armor slots (display-only until armor equipment is implemented)
+                        ui.vertical(|ui| {
+                            for label in ["H", "C", "L", "B"] {
+                                draw_placeholder_slot(ui, slot_px, Some(label));
+                                ui.add_space(gap);
+                            }
+                        });
 
-                ui.add_space(8.0);
+                        ui.add_space(8.0);
 
-                // Bottom 1x9 hotbar mirror
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::splat(gap);
-                    for col in 0..9u8 {
-                        let tag = format!("{}", col + 1);
-                        draw_inventory_slot(
-                            ui,
-                            slot_px,
-                            Some(&tag),
-                            state.hotbar_blocks[col as usize],
-                            col == state.hotbar_slot,
+                        let (preview_rect, _) = ui.allocate_exact_size(
+                            Vec2::new(82.0, 4.0 * slot_px + 3.0 * gap),
+                            egui::Sense::hover(),
                         );
-                    }
-                });
+                        let p = ui.painter();
+                        p.rect_filled(preview_rect, CornerRadius::ZERO, Color32::from_rgb(20, 20, 24));
+                        p.rect_stroke(
+                            preview_rect,
+                            CornerRadius::ZERO,
+                            Stroke::new(1.5_f32, Color32::from_rgb(70, 70, 76)),
+                            StrokeKind::Inside,
+                        );
+                        p.text(
+                            preview_rect.center(),
+                            Align2::CENTER_CENTER,
+                            "PLAYER",
+                            FontId::monospace(11.5),
+                            Color32::from_rgb(130, 136, 148),
+                        );
+
+                        ui.add_space(20.0);
+
+                        // WIP: 2x2 Crafting placeholders
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Crafting (WIP)")
+                                    .color(Color32::from_rgb(70, 70, 74))
+                                    .size(12.0),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        draw_placeholder_slot(ui, slot_px, None);
+                                        ui.add_space(gap);
+                                        draw_placeholder_slot(ui, slot_px, None);
+                                    });
+                                    ui.add_space(gap);
+                                    ui.horizontal(|ui| {
+                                        draw_placeholder_slot(ui, slot_px, None);
+                                        ui.add_space(gap);
+                                        draw_placeholder_slot(ui, slot_px, None);
+                                    });
+                                });
+                                ui.add_space(10.0);
+                                ui.label(
+                                    RichText::new("→")
+                                        .color(Color32::from_rgb(65, 65, 65))
+                                        .size(22.0)
+                                        .strong(),
+                                );
+                                ui.add_space(10.0);
+                                draw_placeholder_slot(ui, slot_px, None);
+                            });
+                        });
+                    });
+
+                    ui.add_space(10.0);
+
+                    draw_player_storage_and_hotbar(
+                        ui,
+                        state,
+                        slot_px,
+                        gap,
+                        shift_down,
+                        hotbar_swap_key,
+                        &mut hovered_tooltip,
+                    );
+                }
             });
         });
+
+    // Click outside the inventory panel while holding a cursor stack drops it into the world.
+    if state.inventory.cursor().is_some() {
+        let panel_rect = area_resp.response.rect;
+        let (primary_clicked, secondary_clicked, click_pos) = ctx.input(|i| {
+            (
+                i.pointer.primary_clicked(),
+                i.pointer.secondary_clicked(),
+                i.pointer.interact_pos(),
+            )
+        });
+        if let Some(pos) = click_pos {
+            if !panel_rect.contains(pos) {
+                if primary_clicked {
+                    state
+                        .pending_commands
+                        .push(UiCommand::InventoryDropCursor { whole_stack: true });
+                } else if secondary_clicked {
+                    state
+                        .pending_commands
+                        .push(UiCommand::InventoryDropCursor { whole_stack: false });
+                }
+            }
+        }
+    }
+
+    // Floating cursor stack painted above all panels at the mouse pointer.
+    if let Some(cursor_stack) = state.inventory.cursor() {
+        if let Some(pointer_pos) = ctx.input(|i| i.pointer.hover_pos()) {
+            let painter =
+                ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voxel_cursor_stack")));
+            let rect = Rect::from_center_size(pointer_pos, Vec2::splat(38.0));
+            draw_slot_stack(&painter, rect, cursor_stack, &state.icons, 255);
+        }
+    } else if let Some((kind, count)) = hovered_tooltip {
+        if let Some(pointer_pos) = ctx.input(|i| i.pointer.hover_pos()) {
+            let painter =
+                ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voxel_slot_tooltip")));
+            let name = state.icons.display_name(kind);
+            let text = match count {
+                Some(c) => format!("{name}  (x{c})"),
+                None => name.to_owned(),
+            };
+            let font = FontId::monospace(12.0);
+            let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+            let box_size = galley.size() + Vec2::new(12.0, 8.0);
+            let tip_rect = Rect::from_min_size(pointer_pos + Vec2::new(14.0, -24.0), box_size);
+            painter.rect(
+                tip_rect,
+                CornerRadius::same(2),
+                Color32::from_rgba_unmultiplied(16, 12, 26, 232),
+                Stroke::new(1.5_f32, Color32::from_rgb(94, 58, 168)),
+                StrokeKind::Inside,
+            );
+            painter.galley(
+                Pos2::new(tip_rect.left() + 6.0, tip_rect.top() + 4.0),
+                galley,
+                Color32::WHITE,
+            );
+        }
+    }
 
     actions
 }
 
-fn draw_inventory_slot(
+fn draw_creative_catalog_pane(
+    ui: &mut egui::Ui,
+    state: &mut UiState,
+    slot_px: f32,
+    gap: f32,
+    shift_down: bool,
+    hovered_tooltip: &mut Option<(ItemKind, Option<u8>)>,
+) {
+    let cols = 7usize;
+    let grid_w = cols as f32 * slot_px + (cols - 1) as f32 * gap + 14.0;
+
+    ui.vertical(|ui| {
+        ui.set_min_width(grid_w);
+
+        // Category tabs + search filter
+        ui.horizontal(|ui| {
+            for (tab, label) in [
+                (CreativeTab::All, "All"),
+                (CreativeTab::Blocks, "Blocks"),
+                (CreativeTab::Items, "Items"),
+            ] {
+                if ui
+                    .selectable_label(state.creative_tab == tab, label)
+                    .clicked()
+                {
+                    state.creative_tab = tab;
+                }
+            }
+        });
+
+        ui.add_space(4.0);
+
+        ui.add(
+            egui::TextEdit::singleline(&mut state.creative_search)
+                .id(Id::new("voxel_creative_search"))
+                .hint_text("Search blocks & items...")
+                .desired_width(grid_w - 6.0),
+        );
+
+        ui.add_space(6.0);
+
+        let query = state.creative_search.trim().to_lowercase();
+        let filtered: Vec<ItemKind> = state
+            .icons
+            .catalog
+            .iter()
+            .filter(|entry| {
+                let tab_ok = match state.creative_tab {
+                    CreativeTab::All => true,
+                    CreativeTab::Blocks => matches!(entry.kind, ItemKind::Block(_)),
+                    CreativeTab::Items => matches!(entry.kind, ItemKind::Item(_)),
+                };
+                if !tab_ok {
+                    return false;
+                }
+                if query.is_empty() {
+                    return true;
+                }
+                entry.display_name.to_lowercase().contains(&query)
+                    || entry.raw_name.to_lowercase().contains(&query)
+            })
+            .map(|e| e.kind)
+            .collect();
+
+        egui::ScrollArea::vertical()
+            .id_salt("voxel_creative_catalog_scroll")
+            .max_height(265.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for row in filtered.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(gap);
+                        for &kind in row {
+                            let resp = draw_slot_frame(
+                                ui,
+                                slot_px,
+                                None,
+                                Some(SlotStack { kind, count: 1 }),
+                                false,
+                                &state.icons,
+                            );
+                            if resp.hovered() {
+                                *hovered_tooltip = Some((kind, None));
+                            }
+                            if resp.clicked() {
+                                if shift_down {
+                                    state.pending_commands.push(UiCommand::CreativeCatalog(
+                                        CreativeCatalogAction::QuickMoveToInventory { kind },
+                                    ));
+                                } else {
+                                    state.pending_commands.push(UiCommand::CreativeCatalog(
+                                        CreativeCatalogAction::TakeToCursor {
+                                            kind,
+                                            full_stack: true,
+                                        },
+                                    ));
+                                }
+                            } else if resp.secondary_clicked() {
+                                state.pending_commands.push(UiCommand::CreativeCatalog(
+                                    CreativeCatalogAction::TakeToCursor {
+                                        kind,
+                                        full_stack: false,
+                                    },
+                                ));
+                            }
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            });
+    });
+}
+
+fn draw_player_storage_and_hotbar(
+    ui: &mut egui::Ui,
+    state: &mut UiState,
+    slot_px: f32,
+    gap: f32,
+    shift_down: bool,
+    hotbar_swap_key: Option<u8>,
+    hovered_tooltip: &mut Option<(ItemKind, Option<u8>)>,
+) {
+    // Main 3x9 storage grid (slots 9..36)
+    for row in 0..3usize {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(gap);
+            for col in 0..9usize {
+                let slot_idx = (9 + row * 9 + col) as u8;
+                handle_interactive_slot(
+                    ui,
+                    state,
+                    slot_idx,
+                    slot_px,
+                    None,
+                    false,
+                    shift_down,
+                    hotbar_swap_key,
+                    hovered_tooltip,
+                );
+            }
+        });
+        ui.add_space(gap);
+    }
+
+    ui.add_space(8.0);
+
+    // Bottom 1x9 hotbar mirror (slots 0..9)
+    let active_hb = state.inventory.selected_hotbar();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(gap);
+        for col in 0..9u8 {
+            let tag = format!("{}", col + 1);
+            handle_interactive_slot(
+                ui,
+                state,
+                col,
+                slot_px,
+                Some(&tag),
+                col == active_hb,
+                shift_down,
+                hotbar_swap_key,
+                hovered_tooltip,
+            );
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_interactive_slot(
+    ui: &mut egui::Ui,
+    state: &mut UiState,
+    slot_idx: u8,
+    slot_px: f32,
+    tag: Option<&str>,
+    active: bool,
+    shift_down: bool,
+    hotbar_swap_key: Option<u8>,
+    hovered_tooltip: &mut Option<(ItemKind, Option<u8>)>,
+) {
+    let stack = state.inventory.slot(slot_idx as usize);
+    let resp = draw_slot_frame(ui, slot_px, tag, stack, active, &state.icons);
+
+    if resp.hovered() {
+        if let Some(s) = stack {
+            *hovered_tooltip = Some((s.kind, Some(s.count)));
+        }
+        if let Some(hb_slot) = hotbar_swap_key {
+            state.pending_commands.push(UiCommand::InventoryClick {
+                slot: slot_idx,
+                action: SlotClickAction::SwapHotbar(hb_slot),
+            });
+        }
+    }
+
+    if resp.clicked() {
+        let action = if shift_down {
+            SlotClickAction::ShiftLeft
+        } else {
+            SlotClickAction::Left
+        };
+        state.pending_commands.push(UiCommand::InventoryClick {
+            slot: slot_idx,
+            action,
+        });
+    } else if resp.secondary_clicked() {
+        state.pending_commands.push(UiCommand::InventoryClick {
+            slot: slot_idx,
+            action: SlotClickAction::Right,
+        });
+    } else if resp.middle_clicked() {
+        state.pending_commands.push(UiCommand::InventoryClick {
+            slot: slot_idx,
+            action: SlotClickAction::Middle,
+        });
+    }
+}
+
+fn draw_placeholder_slot(ui: &mut egui::Ui, size: f32, tag: Option<&str>) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    paint_slot_bevel(ui.painter(), rect, false, false);
+    if let Some(t) = tag {
+        ui.painter().text(
+            Pos2::new(rect.left() + 4.0, rect.top() + 3.0),
+            Align2::LEFT_TOP,
+            t,
+            FontId::monospace(10.0),
+            Color32::from_rgb(80, 80, 84),
+        );
+    }
+}
+
+fn draw_slot_frame(
     ui: &mut egui::Ui,
     size: f32,
     tag: Option<&str>,
-    block_id: u8,
+    stack: Option<SlotStack>,
     active: bool,
-) {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    icons: &super::icons::UiIcons,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
     let p = ui.painter();
 
-    let fill = if response.hovered() {
-        Color32::from_rgb(162, 162, 168)
+    paint_slot_bevel(p, rect, response.hovered(), active);
+
+    if let Some(s) = stack {
+        draw_slot_stack(p, rect, s, icons, 250);
+    }
+
+    if let Some(t) = tag {
+        p.text(
+            Pos2::new(rect.left() + 3.0, rect.top() + 2.0),
+            Align2::LEFT_TOP,
+            t,
+            FontId::monospace(9.5),
+            Color32::from_rgb(72, 72, 76),
+        );
+    }
+
+    response
+}
+
+fn paint_slot_bevel(p: &egui::Painter, rect: Rect, hovered: bool, active: bool) {
+    let fill = if hovered {
+        Color32::from_rgb(166, 166, 174)
     } else {
         Color32::from_rgb(139, 139, 139)
     };
@@ -469,10 +855,6 @@ fn draw_inventory_slot(
         Stroke::new(1.5_f32, Color32::from_rgb(245, 245, 245)),
     );
 
-    if block_id != BLOCK_AIR {
-        draw_block_swatch(p, rect.shrink(7.0), block_id, 245);
-    }
-
     if active {
         p.rect_stroke(
             rect,
@@ -481,16 +863,25 @@ fn draw_inventory_slot(
             StrokeKind::Inside,
         );
     }
+}
 
-    if let Some(t) = tag {
-        p.text(
-            Pos2::new(rect.left() + 4.0, rect.top() + 3.0),
-            Align2::LEFT_TOP,
-            t,
-            FontId::monospace(10.0),
-            Color32::from_rgb(80, 80, 84),
-        );
-    }
+fn pressed_hotbar_key(ctx: &egui::Context) -> Option<u8> {
+    const KEYS: [Key; 9] = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ];
+    ctx.input(|i| {
+        KEYS.iter()
+            .position(|&k| i.key_pressed(k))
+            .map(|idx| idx as u8)
+    })
 }
 
 /// Renders the `Esc` pause screen with a UI-only render distance toggle (not wired to streaming yet).

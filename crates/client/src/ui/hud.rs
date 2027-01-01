@@ -1,6 +1,6 @@
 use egui::{Align2, Color32, CornerRadius, FontId, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use world::{
-    BLOCK_AIR, BLOCK_BEDROCK, BLOCK_BIRCH_LEAVES, BLOCK_BIRCH_LOG, BLOCK_BIRCH_PLANKS, BLOCK_BRICK,
+    BLOCK_BEDROCK, BLOCK_BIRCH_LEAVES, BLOCK_BIRCH_LOG, BLOCK_BIRCH_PLANKS, BLOCK_BRICK,
     BLOCK_COAL_ORE, BLOCK_COPPER_ORE, BLOCK_CRAFTING_TABLE, BLOCK_DEEPSLATE,
     BLOCK_DEEPSLATE_COAL_ORE, BLOCK_DEEPSLATE_COPPER_ORE, BLOCK_DEEPSLATE_DIAMOND_ORE,
     BLOCK_DEEPSLATE_EMERALD_ORE, BLOCK_DEEPSLATE_GOLD_ORE, BLOCK_DEEPSLATE_IRON_ORE,
@@ -9,7 +9,7 @@ use world::{
     BLOCK_GRASS, BLOCK_GRAVEL, BLOCK_IRON_ORE, BLOCK_LAPIS_ORE, BLOCK_OAK_LEAVES, BLOCK_OAK_LOG,
     BLOCK_OAK_PLANKS, BLOCK_OBSIDIAN, BLOCK_REDSTONE_ORE, BLOCK_SAND, BLOCK_SPRUCE_LEAVES,
     BLOCK_SPRUCE_LOG, BLOCK_SPRUCE_PLANKS, BLOCK_STONE, BLOCK_SUGARCANE, BLOCK_WATER, BLOCK_WOOD,
-    GameMode,
+    GameMode, SlotStack,
 };
 
 use super::{HOTBAR_SLOTS, UiState};
@@ -99,23 +99,17 @@ pub fn draw_hud(
         Vec2::new(hotbar_w, hotbar_h),
     );
 
-    draw_hotbar(
-        &painter,
-        hotbar_rect,
-        state.hotbar_slot,
-        &state.hotbar_blocks,
-        state.game_mode,
-    );
+    draw_hotbar(&painter, hotbar_rect, state);
 
     match state.game_mode {
         GameMode::Survival => {
             draw_survival_bars(&painter, hotbar_rect, state);
-            if !state.active_block_name.is_empty() {
+            if !state.active_item_name.is_empty() {
                 draw_shadowed_text(
                     &painter,
                     Pos2::new(hotbar_rect.center().x, hotbar_rect.top() - 46.0),
                     Align2::CENTER_BOTTOM,
-                    &state.active_block_name,
+                    &state.active_item_name,
                     FontId::monospace(12.5),
                     Color32::from_rgb(240, 240, 242),
                 );
@@ -133,12 +127,12 @@ pub fn draw_hud(
             );
         }
         GameMode::Creative => {
-            if !state.active_block_name.is_empty() {
+            if !state.active_item_name.is_empty() {
                 draw_shadowed_text(
                     &painter,
                     Pos2::new(hotbar_rect.center().x, hotbar_rect.top() - 12.0),
                     Align2::CENTER_BOTTOM,
-                    &state.active_block_name,
+                    &state.active_item_name,
                     FontId::monospace(12.5),
                     Color32::from_rgb(240, 240, 242),
                 );
@@ -196,13 +190,9 @@ fn draw_mining_bar(painter: &egui::Painter, center: Pos2, progress: f32) {
     );
 }
 
-fn draw_hotbar(
-    painter: &egui::Painter,
-    bar: Rect,
-    active_slot: u8,
-    hotbar_blocks: &[u8; HOTBAR_SLOTS as usize],
-    mode: GameMode,
-) {
+fn draw_hotbar(painter: &egui::Painter, bar: Rect, state: &UiState) {
+    let active_slot = state.inventory.selected_hotbar();
+    let mode = state.game_mode;
     let alpha = if mode == GameMode::Spectator { 140 } else { 215 };
 
     // Outer dark stone frame
@@ -254,18 +244,17 @@ fn draw_hotbar(
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(138, 138, 146, alpha)),
         );
 
-        let block_id = hotbar_blocks[idx as usize];
-        if block_id != BLOCK_AIR {
-            draw_block_swatch(painter, slot_rect.shrink(8.0), block_id, alpha);
+        if let Some(stack) = state.inventory.slot(idx as usize) {
+            draw_slot_stack(painter, slot_rect, stack, &state.icons, alpha);
         }
 
         // Slot number tag (1..=9)
         painter.text(
-            Pos2::new(slot_rect.left() + 4.0, slot_rect.top() + 2.0),
+            Pos2::new(slot_rect.left() + 3.0, slot_rect.top() + 2.0),
             Align2::LEFT_TOP,
             format!("{}", idx + 1),
-            FontId::monospace(10.0),
-            Color32::from_rgba_unmultiplied(230, 230, 235, 200),
+            FontId::monospace(9.5),
+            Color32::from_rgba_unmultiplied(230, 230, 235, 185),
         );
     }
 
@@ -289,6 +278,27 @@ fn draw_hotbar(
             CornerRadius::ZERO,
             Stroke::new(1.0_f32, Color32::from_rgb(145, 145, 155)),
             StrokeKind::Inside,
+        );
+    }
+}
+
+/// Renders a stack icon + bottom-right count badge (when count > 1) inside a slot rect.
+pub(super) fn draw_slot_stack(
+    painter: &egui::Painter,
+    slot_rect: Rect,
+    stack: SlotStack,
+    icons: &super::icons::UiIcons,
+    alpha: u8,
+) {
+    icons.paint_kind(painter, slot_rect.shrink(6.0), stack.kind, alpha);
+    if stack.count > 1 {
+        draw_shadowed_text(
+            painter,
+            Pos2::new(slot_rect.right() - 3.0, slot_rect.bottom() - 1.0),
+            Align2::RIGHT_BOTTOM,
+            &stack.count.to_string(),
+            FontId::monospace(11.5),
+            Color32::from_rgba_unmultiplied(252, 252, 255, alpha.max(220)),
         );
     }
 }

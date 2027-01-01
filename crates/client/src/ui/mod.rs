@@ -1,4 +1,5 @@
 mod hud;
+mod icons;
 mod overlays;
 
 use std::time::Instant;
@@ -6,28 +7,17 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window};
 use world::{
-    BLOCK_BRICK, BLOCK_CRAFTING_TABLE, BLOCK_DIRT, BLOCK_GLASS, BLOCK_GRASS, BLOCK_OAK_LOG,
-    BLOCK_OAK_PLANKS, BLOCK_SAND, BLOCK_STONE, GameMode,
+    BlockRegistry, CreativeCatalogAction, GameMode, InventorySnapshot, ItemRegistry,
+    PlayerInventory, SlotClickAction, SlotDelta, SlotStack,
 };
 
 use crate::telemetry::DebugMetrics;
+use icons::UiIcons;
 
-pub const HOTBAR_SLOTS: u8 = 9;
+pub const HOTBAR_SLOTS: u8 = world::HOTBAR_SLOTS as u8;
 /// Accumulated vertical trackpad pixels needed to advance one hotbar slot on macOS.
 const PIXEL_SCROLL_STEP: f32 = 24.0;
 const MAX_CHAT_MESSAGES: usize = 64;
-
-const DEFAULT_HOTBAR_BLOCKS: [u8; HOTBAR_SLOTS as usize] = [
-    BLOCK_STONE,
-    BLOCK_GRASS,
-    BLOCK_DIRT,
-    BLOCK_OAK_PLANKS,
-    BLOCK_BRICK,
-    BLOCK_OAK_LOG,
-    BLOCK_GLASS,
-    BLOCK_SAND,
-    BLOCK_CRAFTING_TABLE,
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputTarget {
@@ -43,6 +33,33 @@ pub enum ActiveScreen {
     Chat,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreativeTab {
+    All,
+    Blocks,
+    Items,
+}
+
+/// Outbound authoritative requests produced by HUD/menu interactions for `App` to forward to server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiCommand {
+    SetGameMode(GameMode),
+    SelectHotbarSlot(u8),
+    InventoryClick {
+        slot: u8,
+        action: SlotClickAction,
+    },
+    InventoryDrop {
+        whole_stack: bool,
+    },
+    InventoryDropCursor {
+        whole_stack: bool,
+    },
+    InventoryClose,
+    CreativeCatalog(CreativeCatalogAction),
+    CreativeClearInventory,
+}
+
 pub struct ChatMessage {
     pub text: String,
     pub is_command: bool,
@@ -55,14 +72,17 @@ pub struct UiState {
     pub active_screen: ActiveScreen,
     pub debug_open: bool,
     pub game_mode: GameMode,
-    /// 0-indexed hotbar slot (`0..=8` maps to item bar slots `1..=9`).
-    pub hotbar_slot: u8,
-    /// Block ID assigned to each of the 9 hotbar slots (updated via middle-click pick).
-    pub hotbar_blocks: [u8; HOTBAR_SLOTS as usize],
-    pub active_block_name: String,
+    /// Client-side mirror of the server-authoritative 36-slot inventory, cursor, and XP.
+    pub inventory: PlayerInventory,
+    pub icons: UiIcons,
+    pub active_item_name: String,
     pub mining_progress: f32,
     pub scroll_pixel_accum: f32,
-    /// Visual-only dummy Survival HUD stats (not wired to damage/food/XP yet).
+    pub ctrl_held: bool,
+    /// Creative catalog filter state.
+    pub creative_search: String,
+    pub creative_tab: CreativeTab,
+    /// Visual-only dummy Survival HUD stats (not wired to damage/food/XP bar yet).
     pub dummy_health: u8,
     pub dummy_hunger: u8,
     pub dummy_xp_level: u32,
@@ -75,6 +95,7 @@ pub struct UiState {
     pub chat_focus_pending: bool,
     pub chat_history: Vec<String>,
     pub chat_history_cursor: Option<usize>,
+    pub pending_commands: Vec<UiCommand>,
     pub quit_requested: bool,
 }
 
@@ -100,19 +121,21 @@ impl UiOverlay {
                 debug_open: false,
                 // Start in Creative so spawning at y=165 hovers safely until you double-tap Space or press M.
                 game_mode: GameMode::Creative,
-                // Slot index 1 = item bar 2 (1.0x full Spectator speed).
-                hotbar_slot: 1,
-                hotbar_blocks: DEFAULT_HOTBAR_BLOCKS,
-                active_block_name: String::new(),
+                inventory: PlayerInventory::with_starter_hotbar(),
+                icons: UiIcons::default(),
+                active_item_name: String::new(),
                 mining_progress: 0.0,
                 scroll_pixel_accum: 0.0,
+                ctrl_held: false,
+                creative_search: String::new(),
+                creative_tab: CreativeTab::All,
                 dummy_health: 20,
                 dummy_hunger: 20,
                 dummy_xp_level: 7,
                 dummy_xp_progress: 0.42,
                 pause_render_distance: initial_render_distance,
                 chat_log: vec![ChatMessage {
-                    text: "VoxelCraft ready. LMB: Break, RMB: Place, MMB: Pick, M: Mode, F3: Debug.".to_owned(),
+                    text: "VoxelCraft ready. LMB: Break, RMB: Place, MMB: Pick, E: Inv, Q: Drop, M: Mode, F3: Debug.".to_owned(),
                     is_command: true,
                     timestamp: Instant::now(),
                 }],
@@ -120,6 +143,7 @@ impl UiOverlay {
                 chat_focus_pending: false,
                 chat_history: Vec::new(),
                 chat_history_cursor: None,
+                pending_commands: Vec::new(),
                 quit_requested: false,
             },
             egui: None,
@@ -151,25 +175,57 @@ impl UiOverlay {
         });
     }
 
+    /// Loads block & item icons and builds the ordered Creative catalog once GPU + registries exist.
+    pub fn init_catalog(&mut self, blocks: &BlockRegistry, items: &ItemRegistry) {
+        if let Some(egui) = self.egui.as_ref() {
+            self.state.icons = UiIcons::load(&egui.ctx, blocks, items);
+            self.refresh_active_item_name();
+        }
+    }
+
     pub fn game_mode(&self) -> GameMode {
         self.state.game_mode
     }
 
     /// Returns the 0-indexed active hotbar slot (`0..=8` for item bar `1..=9`).
     pub fn hotbar_slot(&self) -> u8 {
-        self.state.hotbar_slot
+        self.state.inventory.selected_hotbar()
     }
 
     pub fn active_block_id(&self) -> u8 {
-        self.state.hotbar_blocks[self.state.hotbar_slot as usize]
+        self.state.inventory.selected_block_id()
     }
 
-    pub fn set_active_block_id(&mut self, block_id: u8) {
-        self.state.hotbar_blocks[self.state.hotbar_slot as usize] = block_id;
+    pub fn apply_inventory_snapshot(&mut self, snap: InventorySnapshot) {
+        self.state.inventory.apply_snapshot(snap);
+        self.refresh_active_item_name();
     }
 
-    pub fn set_active_block_name(&mut self, name: String) {
-        self.state.active_block_name = name;
+    pub fn apply_inventory_delta(
+        &mut self,
+        deltas: &[SlotDelta],
+        cursor: Option<SlotStack>,
+        selected_hotbar: Option<u8>,
+        xp_total: u64,
+        revision: u32,
+    ) {
+        self.state
+            .inventory
+            .apply_delta(deltas, cursor, selected_hotbar, xp_total, revision);
+        self.refresh_active_item_name();
+    }
+
+    pub fn set_authoritative_game_mode(&mut self, mode: GameMode, window: Option<&Window>) {
+        self.state.game_mode = mode;
+        if mode == GameMode::Spectator && self.state.active_screen == ActiveScreen::Inventory {
+            self.state.active_screen = ActiveScreen::None;
+            self.state.pending_commands.push(UiCommand::InventoryClose);
+            self.set_cursor_locked(true, window);
+        }
+    }
+
+    pub fn take_commands(&mut self) -> Vec<UiCommand> {
+        std::mem::take(&mut self.state.pending_commands)
     }
 
     pub fn set_mining_progress(&mut self, progress: f32) {
@@ -183,7 +239,17 @@ impl UiOverlay {
     }
 
     pub fn on_focus_lost(&mut self, window: Option<&Window>) {
+        self.state.ctrl_held = false;
         self.set_cursor_locked(false, window);
+    }
+
+    fn refresh_active_item_name(&mut self) {
+        self.state.active_item_name = self
+            .state
+            .inventory
+            .selected_stack()
+            .map(|s| self.state.icons.display_name(s.kind).to_owned())
+            .unwrap_or_default();
     }
 
     /// Routes `winit` window events between modal `egui` overlays and gameplay controls.
@@ -198,6 +264,10 @@ impl UiOverlay {
                     PhysicalKey::Code(c) => Some(c),
                     _ => None,
                 };
+
+                if matches!(code, Some(KeyCode::ControlLeft | KeyCode::ControlRight)) {
+                    self.state.ctrl_held = pressed;
+                }
 
                 match self.state.active_screen {
                     ActiveScreen::None => {
@@ -214,8 +284,20 @@ impl UiOverlay {
                                         return InputTarget::Ui;
                                     }
                                     KeyCode::KeyE => {
-                                        self.open_screen(ActiveScreen::Inventory, window);
-                                        return InputTarget::Ui;
+                                        // WHY: Spectator mode cannot mutate inventory or catalog.
+                                        if self.state.game_mode != GameMode::Spectator {
+                                            self.open_screen(ActiveScreen::Inventory, window);
+                                            return InputTarget::Ui;
+                                        }
+                                    }
+                                    KeyCode::KeyQ => {
+                                        if self.state.game_mode != GameMode::Spectator {
+                                            self.state.pending_commands.push(
+                                                UiCommand::InventoryDrop {
+                                                    whole_stack: self.state.ctrl_held,
+                                                },
+                                            );
+                                        }
                                     }
                                     KeyCode::KeyT => {
                                         self.open_chat("", window);
@@ -226,17 +308,21 @@ impl UiOverlay {
                                         return InputTarget::Ui;
                                     }
                                     KeyCode::KeyM => {
-                                        self.state.game_mode = self.state.game_mode.cycle();
+                                        let next = self.state.game_mode.cycle();
+                                        self.state.game_mode = next;
+                                        self.state
+                                            .pending_commands
+                                            .push(UiCommand::SetGameMode(next));
                                     }
-                                    KeyCode::Digit1 => self.state.hotbar_slot = 0,
-                                    KeyCode::Digit2 => self.state.hotbar_slot = 1,
-                                    KeyCode::Digit3 => self.state.hotbar_slot = 2,
-                                    KeyCode::Digit4 => self.state.hotbar_slot = 3,
-                                    KeyCode::Digit5 => self.state.hotbar_slot = 4,
-                                    KeyCode::Digit6 => self.state.hotbar_slot = 5,
-                                    KeyCode::Digit7 => self.state.hotbar_slot = 6,
-                                    KeyCode::Digit8 => self.state.hotbar_slot = 7,
-                                    KeyCode::Digit9 => self.state.hotbar_slot = 8,
+                                    KeyCode::Digit1 => self.select_hotbar_slot(0),
+                                    KeyCode::Digit2 => self.select_hotbar_slot(1),
+                                    KeyCode::Digit3 => self.select_hotbar_slot(2),
+                                    KeyCode::Digit4 => self.select_hotbar_slot(3),
+                                    KeyCode::Digit5 => self.select_hotbar_slot(4),
+                                    KeyCode::Digit6 => self.select_hotbar_slot(5),
+                                    KeyCode::Digit7 => self.select_hotbar_slot(6),
+                                    KeyCode::Digit8 => self.select_hotbar_slot(7),
+                                    KeyCode::Digit9 => self.select_hotbar_slot(8),
                                     _ => {}
                                 }
                             }
@@ -252,10 +338,17 @@ impl UiOverlay {
                         InputTarget::Ui
                     }
                     ActiveScreen::Inventory => {
-                        if pressed && !repeat && matches!(code, Some(KeyCode::Escape | KeyCode::KeyE))
-                        {
-                            self.close_screen_and_lock(window);
-                            return InputTarget::Ui;
+                        let typing_in_search = self
+                            .egui
+                            .as_ref()
+                            .is_some_and(|e| e.ctx.wants_keyboard_input());
+                        if pressed && !repeat {
+                            if code == Some(KeyCode::Escape)
+                                || (code == Some(KeyCode::KeyE) && !typing_in_search)
+                            {
+                                self.close_inventory_and_lock(window);
+                                return InputTarget::Ui;
+                            }
                         }
                         self.forward_to_egui(window, event);
                         InputTarget::Ui
@@ -445,7 +538,11 @@ impl UiOverlay {
         }
 
         if actions.resume_game {
-            self.close_screen_and_lock(window);
+            if self.state.active_screen == ActiveScreen::Inventory {
+                self.close_inventory_and_lock(window);
+            } else {
+                self.close_screen_and_lock(window);
+            }
         }
         if actions.quit_game {
             self.state.quit_requested = true;
@@ -478,6 +575,21 @@ impl UiOverlay {
     fn close_screen_and_lock(&mut self, window: &Window) {
         self.state.active_screen = ActiveScreen::None;
         self.set_cursor_locked(true, Some(window));
+    }
+
+    fn close_inventory_and_lock(&mut self, window: &Window) {
+        self.state.pending_commands.push(UiCommand::InventoryClose);
+        self.close_screen_and_lock(window);
+    }
+
+    fn select_hotbar_slot(&mut self, slot: u8) {
+        let clamped = slot.min(HOTBAR_SLOTS - 1);
+        if self.state.inventory.select_hotbar(clamped) {
+            self.refresh_active_item_name();
+            self.state
+                .pending_commands
+                .push(UiCommand::SelectHotbarSlot(clamped));
+        }
     }
 
     fn submit_chat(&mut self) {
@@ -562,7 +674,7 @@ impl UiOverlay {
     }
 
     fn step_hotbar(&mut self, steps: i32) {
-        let cur = self.state.hotbar_slot as i32;
+        let cur = self.state.inventory.selected_hotbar() as i32;
         let max_idx = (HOTBAR_SLOTS - 1) as i32;
         // WHY: Clamp in Spectator so scrolling past 32 b/s (slot 9) doesn't abruptly
         // wrap to 0.5x speed (slot 1); wrap normally in Creative/Survival.
@@ -571,7 +683,7 @@ impl UiOverlay {
         } else {
             (cur + steps).rem_euclid(HOTBAR_SLOTS as i32)
         };
-        self.state.hotbar_slot = next as u8;
+        self.select_hotbar_slot(next as u8);
     }
 
     fn set_cursor_locked(&mut self, locked: bool, window: Option<&Window>) {

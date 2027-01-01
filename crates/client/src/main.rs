@@ -16,13 +16,13 @@ use winit::{
     keyboard::PhysicalKey,
     window::{Window, WindowId},
 };
-use world::{CHUNK_SIZE, GameMode};
+use world::CHUNK_SIZE;
 
 use interaction::{BlockInteractor, InteractionAction};
 use player::PlayerController;
 use render::Renderer;
 use telemetry::{DebugMetrics, RenderStats, TelemetryTracker};
-use ui::{InputTarget, UiOverlay};
+use ui::{InputTarget, UiCommand, UiOverlay};
 
 const SEED: u32 = 42;
 const RENDER_DISTANCE: i32 = 16;
@@ -40,7 +40,7 @@ struct App {
     last_title: String,
     last_frame: Instant,
     last_player_chunk: Option<(i32, i32)>,
-    last_sent_player_pos: Option<(Vec3, GameMode)>,
+    last_sent_player_pose: Option<(Vec3, Vec3)>,
 }
 
 impl App {
@@ -63,21 +63,35 @@ impl App {
             last_title: String::new(),
             last_frame: Instant::now(),
             last_player_chunk: None,
-            last_sent_player_pos: None,
+            last_sent_player_pose: None,
         }
     }
 
     fn sync_ui_state(&mut self) {
         self.player.set_mode(self.ui.game_mode());
         self.player.set_hotbar_slot(self.ui.hotbar_slot());
-        if let Some(renderer) = self.renderer.as_ref() {
-            let block_id = self.ui.active_block_id();
-            let name = renderer
-                .registry()
-                .name(block_id)
-                .unwrap_or("unknown")
-                .to_owned();
-            self.ui.set_active_block_name(name);
+        self.flush_ui_commands();
+    }
+
+    fn flush_ui_commands(&mut self) {
+        for cmd in self.ui.take_commands() {
+            let msg = match cmd {
+                UiCommand::SetGameMode(game_mode) => ClientToServer::SetGameMode { game_mode },
+                UiCommand::SelectHotbarSlot(slot) => ClientToServer::SelectHotbarSlot { slot },
+                UiCommand::InventoryClick { slot, action } => {
+                    ClientToServer::InventoryClick { slot, action }
+                }
+                UiCommand::InventoryDrop { whole_stack } => {
+                    ClientToServer::InventoryDrop { whole_stack }
+                }
+                UiCommand::InventoryDropCursor { whole_stack } => {
+                    ClientToServer::InventoryDropCursor { whole_stack }
+                }
+                UiCommand::InventoryClose => ClientToServer::InventoryClose,
+                UiCommand::CreativeCatalog(action) => ClientToServer::CreativeCatalog { action },
+                UiCommand::CreativeClearInventory => ClientToServer::CreativeClearInventory,
+            };
+            let _ = self.server.tx.send(msg);
         }
     }
 
@@ -108,21 +122,22 @@ impl App {
             });
         }
 
-        // Send player torso center for server-side drop attraction & pickup checks.
+        // Send player torso center + look direction for drop attraction, pickup, and throwing.
         let aabb = self.player.body.aabb();
         let torso_center = (aabb.min + aabb.max) * 0.5;
-        let game_mode = self.ui.game_mode();
-        let pos_changed = match self.last_sent_player_pos {
-            Some((prev_pos, prev_mode)) => {
-                prev_mode != game_mode || torso_center.distance_squared(prev_pos) > 0.0004
+        let forward = self.player.body.forward();
+        let pose_changed = match self.last_sent_player_pose {
+            Some((prev_pos, prev_fwd)) => {
+                torso_center.distance_squared(prev_pos) > 0.0004
+                    || forward.distance_squared(prev_fwd) > 0.001
             }
             None => true,
         };
-        if pos_changed {
-            self.last_sent_player_pos = Some((torso_center, game_mode));
+        if pose_changed {
+            self.last_sent_player_pose = Some((torso_center, forward));
             let _ = self.server.tx.send(ClientToServer::UpdatePlayerPos {
                 pos: torso_center.to_array(),
-                game_mode,
+                forward: forward.to_array(),
             });
         }
 
@@ -158,6 +173,28 @@ impl App {
                 }
                 Ok(ServerToClient::DropPickedUp { id, .. }) => {
                     renderer.on_drop_picked_up(id);
+                }
+                Ok(ServerToClient::GameModeChanged(mode)) => {
+                    self.ui
+                        .set_authoritative_game_mode(mode, self.window.as_deref());
+                }
+                Ok(ServerToClient::InventorySnapshot(snap)) => {
+                    self.ui.apply_inventory_snapshot(snap);
+                }
+                Ok(ServerToClient::InventoryDelta {
+                    deltas,
+                    cursor,
+                    selected_hotbar,
+                    xp_total,
+                    revision,
+                }) => {
+                    self.ui.apply_inventory_delta(
+                        &deltas,
+                        cursor,
+                        selected_hotbar,
+                        xp_total,
+                        revision,
+                    );
                 }
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
@@ -239,6 +276,7 @@ impl ApplicationHandler for App {
 
             self.ui
                 .init_gpu(&window, renderer.device(), renderer.surface_format());
+            self.ui.init_catalog(renderer.registry(), renderer.items());
 
             self.window = Some(window);
             self.renderer = Some(renderer);
@@ -282,7 +320,6 @@ impl ApplicationHandler for App {
 
                 let game_mode = self.ui.game_mode();
                 let active_block_id = self.ui.active_block_id();
-                let mut picked_block = None;
 
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.advance_drops(dt);
@@ -302,23 +339,21 @@ impl ApplicationHandler for App {
                     for action in actions {
                         match action {
                             InteractionAction::BreakBlock { pos } => {
-                                let _ = self
-                                    .server
-                                    .tx
-                                    .send(ClientToServer::BreakBlock { pos, game_mode });
+                                let _ = self.server.tx.send(ClientToServer::BreakBlock { pos });
                             }
-                            InteractionAction::PlaceBlock { pos, block_id } => {
+                            InteractionAction::PlaceBlock { pos } => {
                                 let aabb = self.player.body.aabb();
                                 let _ = self.server.tx.send(ClientToServer::PlaceBlock {
                                     pos,
-                                    block_id,
                                     player_aabb_min: aabb.min.to_array(),
                                     player_aabb_max: aabb.max.to_array(),
-                                    game_mode,
                                 });
                             }
                             InteractionAction::PickBlock { block_id } => {
-                                picked_block = Some(block_id);
+                                let _ = self
+                                    .server
+                                    .tx
+                                    .send(ClientToServer::PickBlock { block_id });
                             }
                         }
                     }
@@ -329,14 +364,10 @@ impl ApplicationHandler for App {
                     self.ui.set_mining_progress(progress);
                 }
 
-                if let Some(block_id) = picked_block {
-                    self.ui.set_active_block_id(block_id);
-                    self.sync_ui_state();
-                }
-
                 self.refresh_window_title();
 
                 let mut metrics = self.build_debug_metrics(self.window.as_deref());
+                let mut rendered = false;
                 if let (Some(window), Some(renderer)) =
                     (self.window.as_ref(), self.renderer.as_mut())
                 {
@@ -348,12 +379,19 @@ impl ApplicationHandler for App {
                         Err(wgpu::SurfaceError::OutOfMemory) => event_loop.exit(),
                         Err(e) => eprintln!("Render error: {e:?}"),
                     }
+                    rendered = true;
+                }
 
+                if rendered {
+                    // WHY: Flush UI commands after releasing the `self.window`/`self.renderer` borrows.
+                    self.flush_ui_commands();
                     if self.ui.take_quit_requested() {
                         event_loop.exit();
                         return;
                     }
-                    window.request_redraw();
+                    if let Some(window) = self.window.as_ref() {
+                        window.request_redraw();
+                    }
                 }
                 return;
             }
