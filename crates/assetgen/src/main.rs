@@ -243,7 +243,8 @@ fn run() -> Result<(), String> {
     let root = find_workspace_root()?;
     let assets_dir = root.join("assets");
     let tex_root = assets_dir.join("textures");
-    let blocks_dir = tex_root.join("blocks");
+    // WHY: Client loads block textures from `assets/block-textures/` while items live under `assets/textures/items/`.
+    let blocks_dir = assets_dir.join("block-textures");
     let items_dir = tex_root.join("items");
 
     let block_files = collect_block_textures(&assets_dir.join("blocks.json"))?;
