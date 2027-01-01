@@ -17,6 +17,14 @@ else
     input=$(cat)
 fi
 
+trim_ws() {
+    local s="$1"
+    s="${s%$'\r'}"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
 current_file=""
 current_lines=0
 tmp_file=""
@@ -147,7 +155,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     # --- Top-level directives ---
     if [[ "$line" =~ ^\<\<\<PATCH:\ *(.+)\>\>\>$ ]]; then
         flush_file
-        patch_file="${BASH_REMATCH[1]}"
+        patch_file=$(trim_ws "${BASH_REMATCH[1]}")
         patch_state="in_patch"
         patch_hunks=0
     elif [[ "$line" == "<<<SEARCH" && "$patch_state" == "in_patch" ]]; then
@@ -166,7 +174,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         fi
     elif [[ "$line" =~ ^\<\<\<FILE:\ *(.+)\>\>\>$ ]]; then
         flush_file
-        current_file="${BASH_REMATCH[1]}"
+        current_file=$(trim_ws "${BASH_REMATCH[1]}")
         tmp_file=$(mktemp)
         current_lines=0
     elif [[ "$line" == "<<<END_FILE>>>" ]]; then
@@ -177,7 +185,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         fi
     elif [[ "$line" =~ ^\<\<\<MKDIR:\ *(.+)\>\>\>$ ]]; then
         flush_file
-        dir="${BASH_REMATCH[1]}"
+        dir=$(trim_ws "${BASH_REMATCH[1]}")
         if mkdir -p "$dir"; then
             printf "  [MKDIR]   %s\n" "$dir"
             dirs_created=$((dirs_created + 1))
@@ -187,7 +195,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         fi
     elif [[ "$line" =~ ^\<\<\<DELETE:\ *(.+)\>\>\>$ ]]; then
         flush_file
-        target="${BASH_REMATCH[1]}"
+        target=$(trim_ws "${BASH_REMATCH[1]}")
         if [[ -e "$target" ]]; then
             if rm -rf "$target"; then
                 printf "  [DELETED] %s\n" "$target"
@@ -238,7 +246,11 @@ echo "  Deleted: $items_deleted item(s)"
 echo "  Errors:  $errors"
 
 if [[ "$files_created" -eq 0 && "$files_updated" -eq 0 && "$files_patched" -eq 0 && "$dirs_created" -eq 0 && "$items_deleted" -eq 0 ]]; then
-    echo "No <<<FILE / PATCH / MKDIR / DELETE>>> directives found." >&2
+    if [[ "$input" == *"<<<NEED>>>"* ]]; then
+        echo "Clipboard contains a <<<NEED>>> block — run ./dump --clip instead of ./apply." >&2
+    else
+        echo "No <<<FILE / PATCH / MKDIR / DELETE>>> directives found." >&2
+    fi
     exit 1
 fi
 

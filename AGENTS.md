@@ -6,7 +6,7 @@ Purpose: Living reference prepended by ./dump so every new session or partial du
 
 1. Never guess unseen files or signatures. Before writing code that touches a module, enum, struct, or crate boundary not already in the current session, stop and emit a <<<NEED>>> block.
 2. Use surgical <<<PATCH>>> blocks for existing files. Scope each SEARCH block to a complete logical unit (a full function, struct/enum, impl method, or complete match arm) so file.count(search) == 1 is guaranteed.
-3. Use <<<FILE>>> only for brand-new standalone files (e.g., crates/client/src/interaction.rs). Do not emit throwaway helper scripts (like .py migration scripts) unless explicitly requested.
+3. Use <<<FILE>>> for brand-new files, and <<<MKDIR: dir>>> / <<<DELETE: path>>> for directory/file ops. Do not emit throwaway helper scripts (like .py migration scripts) unless explicitly requested.
 4. Always include a trailing newline at the end of every emitted file/patch block.
 5. Fast feedback loop: cargo run and cargo check --workspace are fast on this machine; paste compiler error blocks verbatim when anything fails.
 6. Conventional Commit Block: At the very end of every response containing <<<PATCH>>> or <<<FILE>>> blocks, emit a <<<COMMIT>>> ... <<<END_COMMIT>>> block (1-line summary <= 72 chars + 2–4 concise bullets) so ./apply auto-commits once cargo check passes.
@@ -46,12 +46,14 @@ text
 Use code with caution.
 ./apply aborts loudly if any SEARCH block matches 0 times or more than 1 time.
 
-Creating New Files (<<<FILE>>>)
+Creating / Moving / Deleting Files
 
 text
+<<<MKDIR: assets/textures/items>>>
 <<<FILE: crates/client/src/some_new_module.rs>>>
 <full file content>
 <<<END_FILE>>>
+<<<DELETE: path/to/obsolete_file.rs>>>
 Use code with caution.
 
 Conventional Commit Footer (<<<COMMIT>>>)
@@ -101,7 +103,7 @@ text
 <<<DIRECTIVES>>>
 - You MUST ask for missing files via <<<NEED>>> ... <<<END_NEED>>> before patching unseen code.
 - Use <<<PATCH: path>>> with <<<SEARCH ... === ... >>> scoped to full functions/structs/arms (exact unique match).
-- Use <<<FILE: path>>> only for brand-new files. No throwaway helper scripts.
+- Use <<<FILE: path>>> for brand-new files, plus optional <<<MKDIR: dir>>> and <<<DELETE: path>>>. No throwaway helper scripts.
 - Add // WHY: comments for non-obvious guards, // KEEP: for intentionally preserved hooks/future-facing code, and // WIP: for temporary stubs.
 - Never prune code marked // KEEP: without explicit confirmation.
 - End every patch response with a conventional commit block (1-line summary <= 72 chars + 2-4 bullets):

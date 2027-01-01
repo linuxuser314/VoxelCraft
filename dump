@@ -30,9 +30,9 @@ write_header() {
    ...content...
    <<<END_FILE>>>
    Optional directives: <<<MKDIR: dir>>>, <<<DELETE: path>>>.
-   End every file block with a trailing newline.
-4. Add `// KEEP:` / `// WHY:` comments on code that might look unnecessary during
-   future optimization or pruning so it isn't accidentally removed.
+   Do not emit throwaway helper scripts unless requested. End every block with a trailing newline.
+4. Add `// WHY:` (non-obvious guards), `// KEEP:` (intentionally preserved hooks),
+   and `// WIP:` (temporary stubs) comments so future pruning doesn't break intent.
 5. At the very end of every response containing patches/files, emit a conventional
    commit block (1-line summary <= 72 chars + 2-4 concise bullet points):
    <<<COMMIT>>>
@@ -51,10 +51,11 @@ gather_all_files() {
     local search_dirs=()
     [[ -d "src" ]] && search_dirs+=("src")
     [[ -d "crates" ]] && search_dirs+=("crates")
+    [[ -d "assets" ]] && search_dirs+=("assets")
 
     if [[ "${#search_dirs[@]}" -gt 0 ]]; then
         find "${search_dirs[@]}" -type f \
-            \( -name "*.rs" -o -name "*.wgsl" -o -name "*.toml" \) \
+            \( -name "*.rs" -o -name "*.wgsl" -o -name "*.toml" -o -name "*.json" \) \
             ! -path "*/target/*" \
             ! -path "*/.git/*" \
             | sort
