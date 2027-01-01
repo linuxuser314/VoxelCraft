@@ -35,7 +35,23 @@ pub struct ItemRegistry {
     tiles: FxHashMap<u16, u32>,
 }
 
+impl Default for ItemRegistry {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
 impl ItemRegistry {
+    pub fn empty() -> Self {
+        Self {
+            definitions: Vec::new(),
+            texture_files: Vec::new(),
+            by_id: FxHashMap::default(),
+            by_name: FxHashMap::default(),
+            tiles: FxHashMap::default(),
+        }
+    }
+
     pub fn load_from_file<P: AsRef<Path>>(path: P) -> Self {
         let path = path.as_ref();
         let raw = fs::read_to_string(path).unwrap_or_else(|e| {

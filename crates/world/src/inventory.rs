@@ -191,6 +191,34 @@ impl PlayerInventory {
     }
 
     #[inline]
+    pub fn set_cursor(&mut self, cursor: Option<SlotStack>) -> bool {
+        let normalized = cursor.and_then(|s| SlotStack::new(s.kind, s.count));
+        if self.cursor == normalized {
+            return false;
+        }
+        self.cursor = normalized;
+        self.bump_revision();
+        true
+    }
+
+    /// Writes a single slot directly and bumps revision if the slot changed.
+    pub fn set_slot(&mut self, index: usize, stack: Option<SlotStack>) -> Option<SlotDelta> {
+        if index >= INVENTORY_SLOTS {
+            return None;
+        }
+        let normalized = stack.and_then(|s| SlotStack::new(s.kind, s.count));
+        if self.slots[index] == normalized {
+            return None;
+        }
+        self.slots[index] = normalized;
+        self.bump_revision();
+        Some(SlotDelta {
+            slot: index as u8,
+            stack: normalized,
+        })
+    }
+
+    #[inline]
     pub fn selected_hotbar(&self) -> u8 {
         self.selected_hotbar
     }
@@ -284,6 +312,29 @@ impl PlayerInventory {
                 None => return true,
                 Some(s) if s.kind == kind && s.count < max_stack => return true,
                 _ => {}
+            }
+        }
+        false
+    }
+
+    /// Returns `true` if the full `count` units of `kind` fit across existing stacks and empty slots.
+    /// Used by shift-craft so ingredients are never consumed when the output cannot be stored.
+    pub fn can_fit_exact(&self, kind: ItemKind, count: u8, items: &ItemRegistry) -> bool {
+        if count == 0 {
+            return true;
+        }
+        let max_stack = kind.max_stack(items) as u16;
+        let mut capacity: u16 = 0;
+        for slot in &self.slots {
+            match slot {
+                None => capacity = capacity.saturating_add(max_stack),
+                Some(s) if s.kind == kind && (s.count as u16) < max_stack => {
+                    capacity = capacity.saturating_add(max_stack - s.count as u16);
+                }
+                _ => {}
+            }
+            if capacity >= count as u16 {
+                return true;
             }
         }
         false
@@ -770,7 +821,7 @@ impl PlayerInventory {
     }
 
     #[inline]
-    fn bump_revision(&mut self) {
+    pub(crate) fn bump_revision(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
 }

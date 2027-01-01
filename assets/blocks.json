@@ -72,6 +72,7 @@
 "name": "crafting_table",
 "mine_ticks": 50,
 "render": "opaque",
+"interact": "crafting_table",
 "textures": {
 "top": "crafting_table_top.png",
 "bottom": "oak_planks.png",

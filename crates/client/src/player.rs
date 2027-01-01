@@ -115,6 +115,11 @@ impl PlayerController {
         }
     }
 
+    pub fn is_sneaking(&self) -> bool {
+        self.pressed_keys.contains(&KeyCode::ShiftLeft)
+            || self.pressed_keys.contains(&KeyCode::ShiftRight)
+    }
+
     pub fn clear_keys(&mut self) {
         self.pressed_keys.clear();
         self.last_space_tap = None;

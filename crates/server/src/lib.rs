@@ -4,11 +4,13 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use world::{
-    Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockRegistry, ChunkData, ChunkPos,
-    CreativeCatalogAction, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind, DropPool,
-    DropSnapshot, DropTable, DropUpdate, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter,
-    InventorySnapshot, ItemKind, ItemRegistry, PlayerInventory, SlotClickAction, SlotDelta,
-    SlotStack, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, is_block_solid,
+    Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockInteraction, BlockRegistry, ChunkData,
+    ChunkPos, CraftingGrid, CraftingMode, CraftingSnapshot, CreativeCatalogAction,
+    DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind, DropPool, DropSnapshot,
+    DropTable, DropUpdate, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, InventorySnapshot,
+    ItemKind, ItemRegistry, PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry, SlotClickAction,
+    SlotDelta, SlotStack, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, dedup_slot_deltas,
+    is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -43,11 +45,22 @@ pub enum ClientToServer {
         player_aabb_min: [f32; 3],
         player_aabb_max: [f32; 3],
     },
+    /// Right-click interaction with a block carrying a non-`None` `interact` entry in `blocks.json`.
+    InteractBlock {
+        pos: [i32; 3],
+    },
     PickBlock {
         block_id: u8,
     },
     InventoryClick {
         slot: u8,
+        action: SlotClickAction,
+    },
+    CraftingClickInput {
+        slot: u8,
+        action: SlotClickAction,
+    },
+    CraftingClickOutput {
         action: SlotClickAction,
     },
     InventoryDrop {
@@ -83,6 +96,9 @@ pub enum ServerToClient {
         xp_total: u64,
         revision: u32,
     },
+    CraftingOpened(CraftingSnapshot),
+    CraftingUpdated(CraftingSnapshot),
+    CraftingClosed,
 }
 
 pub struct ServerHandle {
@@ -120,10 +136,13 @@ pub fn spawn_local_server(seed: u32) -> ServerHandle {
 struct ServerState {
     registry: BlockRegistry,
     items: ItemRegistry,
+    recipes: RecipeRegistry,
     drop_table: DropTable,
     world: World,
     drops: DropPool,
     inventory: PlayerInventory,
+    crafting: CraftingGrid,
+    crafting_mode: CraftingMode,
     player_chunk: Option<(i32, i32)>,
     player_pos: Option<Vec3>,
     player_forward: Vec3,
@@ -306,12 +325,24 @@ impl ServerState {
                 self.handle_place_block(pos, player_aabb_min, player_aabb_max, tx);
                 true
             }
+            ClientToServer::InteractBlock { pos } => {
+                self.handle_interact_block(pos, tx);
+                true
+            }
             ClientToServer::PickBlock { block_id } => {
                 self.handle_pick_block(block_id, tx);
                 true
             }
             ClientToServer::InventoryClick { slot, action } => {
                 self.handle_inventory_click(slot, action, tx);
+                true
+            }
+            ClientToServer::CraftingClickInput { slot, action } => {
+                self.handle_crafting_click_input(slot, action, tx);
+                true
+            }
+            ClientToServer::CraftingClickOutput { action } => {
+                self.handle_crafting_click_output(action, tx);
                 true
             }
             ClientToServer::InventoryDrop { whole_stack } => {
@@ -343,9 +374,13 @@ impl ServerState {
             return;
         }
         self.player_game_mode = game_mode;
-        // Return any held cursor item cleanly if entering Spectator mode.
+        // Return held cursor & crafting grid items cleanly when entering Spectator mode.
         if game_mode == GameMode::Spectator {
+            let was_table = matches!(self.crafting_mode, CraftingMode::Table3x3 { .. });
             self.handle_inventory_close(tx);
+            if was_table {
+                let _ = tx.send(ServerToClient::CraftingClosed);
+            }
         }
         let _ = tx.send(ServerToClient::GameModeChanged(game_mode));
     }
@@ -373,6 +408,12 @@ impl ServerState {
                 block_id: BLOCK_AIR,
             });
             self.drops.wake_near_block(wx, wy, wz);
+
+            // Close any open crafting table anchored to the broken block.
+            if self.crafting_mode == (CraftingMode::Table3x3 { pos }) {
+                self.handle_inventory_close(tx);
+                let _ = tx.send(ServerToClient::CraftingClosed);
+            }
 
             // Spawn physical drops & XP only in Survival (Creative breaks silently).
             if game_mode == GameMode::Survival {
@@ -463,6 +504,35 @@ impl ServerState {
         }
     }
 
+    fn handle_interact_block(&mut self, pos: [i32; 3], tx: &Sender<ServerToClient>) {
+        if self.player_game_mode == GameMode::Spectator {
+            return;
+        }
+        let [wx, wy, wz] = pos;
+        if let Some(player_pos) = self.player_pos {
+            let center = Vec3::new(wx as f32 + 0.5, wy as f32 + 0.5, wz as f32 + 0.5);
+            // WHY: Allow slight slack over 5.0 eye reach since `player_pos` is torso center.
+            if player_pos.distance_squared(center) > 7.0 * 7.0 {
+                return;
+            }
+        }
+        let VoxelSample::Loaded(block_id) = self.world.sample_block(wx, wy, wz) else {
+            return;
+        };
+        match self.registry.get(block_id).interact {
+            BlockInteraction::None => {}
+            BlockInteraction::CraftingTable => {
+                // Return any stale items from a previous crafting session before opening 3x3.
+                self.return_crafting_grid_to_inventory(tx);
+                self.crafting_mode = CraftingMode::Table3x3 { pos };
+                self.crafting.reset_to_3x3();
+                let _ = tx.send(ServerToClient::CraftingOpened(
+                    self.crafting.snapshot(self.crafting_mode),
+                ));
+            }
+        }
+    }
+
     fn handle_inventory_click(
         &mut self,
         slot: u8,
@@ -475,6 +545,65 @@ impl ServerState {
         if changed {
             self.send_inventory_delta(deltas, None, tx);
         }
+    }
+
+    fn handle_crafting_click_input(
+        &mut self,
+        slot: u8,
+        action: SlotClickAction,
+        tx: &Sender<ServerToClient>,
+    ) {
+        let res = self.crafting.click_input_slot(
+            slot,
+            action,
+            &mut self.inventory,
+            self.player_game_mode,
+            &self.items,
+            &self.recipes,
+        );
+        if res.inventory_changed {
+            self.send_inventory_delta(res.inventory_deltas, None, tx);
+        }
+        if res.crafting_changed {
+            let _ = tx.send(ServerToClient::CraftingUpdated(
+                self.crafting.snapshot(self.crafting_mode),
+            ));
+        }
+    }
+
+    fn handle_crafting_click_output(
+        &mut self,
+        action: SlotClickAction,
+        tx: &Sender<ServerToClient>,
+    ) {
+        let res = self.crafting.click_output_slot(
+            action,
+            &mut self.inventory,
+            self.player_game_mode,
+            &self.items,
+            &self.recipes,
+        );
+        if res.inventory_changed {
+            self.send_inventory_delta(res.inventory_deltas, None, tx);
+        }
+        if res.crafting_changed {
+            let _ = tx.send(ServerToClient::CraftingUpdated(
+                self.crafting.snapshot(self.crafting_mode),
+            ));
+        }
+    }
+
+    fn return_crafting_grid_to_inventory(&mut self, tx: &Sender<ServerToClient>) -> bool {
+        let (overflow, deltas, grid_changed) = self
+            .crafting
+            .clear_into_inventory(&mut self.inventory, &self.items);
+        for (kind, count) in overflow {
+            self.spawn_player_throw(kind, count, tx);
+        }
+        if !deltas.is_empty() {
+            self.send_inventory_delta(deltas, None, tx);
+        }
+        grid_changed
     }
 
     fn handle_inventory_drop(&mut self, whole_stack: bool, tx: &Sender<ServerToClient>) {
@@ -499,12 +628,32 @@ impl ServerState {
     }
 
     fn handle_inventory_close(&mut self, tx: &Sender<ServerToClient>) {
-        let (overflow, deltas, changed) = self.inventory.return_cursor_to_inventory(&self.items);
-        if let Some((kind, count)) = overflow {
+        let (cursor_overflow, mut deltas, cursor_changed) =
+            self.inventory.return_cursor_to_inventory(&self.items);
+        let (grid_overflow, grid_deltas, grid_changed) = self
+            .crafting
+            .clear_into_inventory(&mut self.inventory, &self.items);
+        let was_table = matches!(self.crafting_mode, CraftingMode::Table3x3 { .. });
+
+        self.crafting_mode = CraftingMode::Inventory2x2;
+        self.crafting.reset_to_2x2();
+
+        if let Some((kind, count)) = cursor_overflow {
             self.spawn_player_throw(kind, count, tx);
         }
-        if changed {
-            self.send_inventory_delta(deltas, None, tx);
+        for (kind, count) in grid_overflow {
+            self.spawn_player_throw(kind, count, tx);
+        }
+
+        deltas.extend(grid_deltas);
+        if cursor_changed || !deltas.is_empty() {
+            let deduped = dedup_slot_deltas(&self.inventory, deltas);
+            self.send_inventory_delta(deduped, None, tx);
+        }
+        if grid_changed || was_table {
+            let _ = tx.send(ServerToClient::CraftingUpdated(
+                self.crafting.snapshot(self.crafting_mode),
+            ));
         }
     }
 
@@ -538,15 +687,19 @@ impl ServerState {
 fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToClient>) {
     let registry = BlockRegistry::load_from_file(BLOCKS_JSON_PATH);
     let items = ItemRegistry::load_from_file(ITEMS_JSON_PATH);
+    let recipes = RecipeRegistry::load_from_file(RECIPES_JSON_PATH, &registry, &items);
     let drop_table = DropTable::build(&registry, &items);
 
     let mut state = ServerState {
         registry,
         items,
+        recipes,
         drop_table,
         world: World::new(),
         drops: DropPool::new(),
         inventory: PlayerInventory::with_starter_hotbar(),
+        crafting: CraftingGrid::new_2x2(),
+        crafting_mode: CraftingMode::Inventory2x2,
         player_chunk: None,
         player_pos: None,
         player_forward: Vec3::NEG_Z,

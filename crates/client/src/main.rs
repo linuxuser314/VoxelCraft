@@ -81,6 +81,12 @@ impl App {
                 UiCommand::InventoryClick { slot, action } => {
                     ClientToServer::InventoryClick { slot, action }
                 }
+                UiCommand::CraftingClickInput { slot, action } => {
+                    ClientToServer::CraftingClickInput { slot, action }
+                }
+                UiCommand::CraftingClickOutput { action } => {
+                    ClientToServer::CraftingClickOutput { action }
+                }
                 UiCommand::InventoryDrop { whole_stack } => {
                     ClientToServer::InventoryDrop { whole_stack }
                 }
@@ -195,6 +201,18 @@ impl App {
                         xp_total,
                         revision,
                     );
+                }
+                Ok(ServerToClient::CraftingOpened(state)) => {
+                    // WHY: Release held movement/mouse keys when server opens a modal container.
+                    self.player.clear_keys();
+                    self.interactor.clear_inputs();
+                    self.ui.open_crafting_table(state, self.window.as_deref());
+                }
+                Ok(ServerToClient::CraftingUpdated(state)) => {
+                    self.ui.apply_crafting_state(state);
+                }
+                Ok(ServerToClient::CraftingClosed) => {
+                    self.ui.on_crafting_closed(self.window.as_deref());
                 }
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
@@ -334,6 +352,7 @@ impl ApplicationHandler for App {
                         renderer.registry(),
                         game_mode,
                         active_block_id,
+                        self.player.is_sneaking(),
                     );
 
                     for action in actions {
@@ -348,6 +367,10 @@ impl ApplicationHandler for App {
                                     player_aabb_min: aabb.min.to_array(),
                                     player_aabb_max: aabb.max.to_array(),
                                 });
+                            }
+                            InteractionAction::InteractBlock { pos } => {
+                                let _ =
+                                    self.server.tx.send(ClientToServer::InteractBlock { pos });
                             }
                             InteractionAction::PickBlock { block_id } => {
                                 let _ = self

@@ -1,6 +1,8 @@
 use glam::Vec3;
 use winit::event::MouseButton;
-use world::{BLOCK_AIR, BlockRegistry, GameMode, VoxelSample, World, is_block_fluid};
+use world::{
+    BLOCK_AIR, BlockInteraction, BlockRegistry, GameMode, VoxelSample, World, is_block_fluid,
+};
 
 pub const REACH_DISTANCE: f32 = 5.0;
 const CREATIVE_BREAK_COOLDOWN: f32 = 0.20;
@@ -23,6 +25,7 @@ pub struct RaycastHit {
 pub enum InteractionAction {
     BreakBlock { pos: [i32; 3] },
     PlaceBlock { pos: [i32; 3] },
+    InteractBlock { pos: [i32; 3] },
     PickBlock { block_id: u8 },
 }
 
@@ -211,6 +214,7 @@ impl BlockInteractor {
         registry: &BlockRegistry,
         game_mode: GameMode,
         active_block_id: u8,
+        sneaking: bool,
     ) -> Vec<InteractionAction> {
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
         self.place_cooldown = (self.place_cooldown - dt).max(0.0);
@@ -282,11 +286,22 @@ impl BlockInteractor {
             self.reset_mining();
         }
 
-        // 3. Right-click place from active hotbar slot (server resolves authoritative block ID)
-        let want_place = self.right_held || right_pressed;
-        if want_place && active_block_id != BLOCK_AIR {
+        // 3. Right-click: interact with interactable blocks (unless sneaking), else place block.
+        let want_right = self.right_held || right_pressed;
+        if want_right {
             if let Some(hit) = self.current_target {
-                if hit.normal != [0, 0, 0] && (right_pressed || self.place_cooldown <= 0.0) {
+                let interactable =
+                    registry.get(hit.block_id).interact != BlockInteraction::None;
+                if interactable && !sneaking {
+                    // WHY: Only fire on initial press so holding RMB doesn't spam open requests.
+                    if right_pressed {
+                        actions.push(InteractionAction::InteractBlock { pos: hit.pos });
+                        self.place_cooldown = PLACE_REPEAT_COOLDOWN;
+                    }
+                } else if active_block_id != BLOCK_AIR
+                    && hit.normal != [0, 0, 0]
+                    && (right_pressed || self.place_cooldown <= 0.0)
+                {
                     actions.push(InteractionAction::PlaceBlock { pos: hit.place_pos });
                     self.place_cooldown = PLACE_REPEAT_COOLDOWN;
                 }

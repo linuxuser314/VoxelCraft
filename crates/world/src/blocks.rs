@@ -188,6 +188,15 @@ pub enum RenderMode {
     Translucent,
 }
 
+/// Right-click interaction behavior configured per block in `blocks.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockInteraction {
+    #[default]
+    None,
+    CraftingTable,
+}
+
 /// Flexible per-face texture specification parsed from `blocks.json`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
@@ -236,6 +245,9 @@ pub struct BlockDef {
     /// Optional XP orb value spawned when mined in Survival.
     #[serde(default)]
     pub drop_xp: Option<u16>,
+    /// Optional right-click interaction action (e.g. `"crafting_table"`).
+    #[serde(default)]
+    pub interact: BlockInteraction,
     pub textures: TextureSpec,
 }
 
@@ -251,6 +263,7 @@ pub struct ResolvedBlock {
     pub mine_ticks: Option<u16>,
     pub render: RenderMode,
     pub cull_same: bool,
+    pub interact: BlockInteraction,
     pub tiles: BlockFaceTiles,
 }
 
@@ -260,6 +273,7 @@ impl ResolvedBlock {
         mine_ticks: None,
         render: RenderMode::Opaque,
         cull_same: true,
+        interact: BlockInteraction::None,
         tiles: BlockFaceTiles::all(0),
     };
 
@@ -384,6 +398,7 @@ impl BlockRegistry {
                 mine_ticks: def.mine_ticks,
                 render: def.render,
                 cull_same,
+                interact: def.interact,
                 tiles,
             };
         }

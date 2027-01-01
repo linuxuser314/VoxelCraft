@@ -454,38 +454,26 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &mut UiState) -> Overl
 
                         ui.add_space(20.0);
 
-                        // WIP: 2x2 Crafting placeholders
+                        // Interactive 2x2 Survival crafting grid + live output slot
                         ui.vertical(|ui| {
                             ui.label(
-                                RichText::new("Crafting (WIP)")
-                                    .color(Color32::from_rgb(70, 70, 74))
-                                    .size(12.0),
+                                RichText::new("Crafting")
+                                    .color(Color32::from_rgb(50, 50, 55))
+                                    .strong()
+                                    .size(12.5),
                             );
                             ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        draw_placeholder_slot(ui, slot_px, None);
-                                        ui.add_space(gap);
-                                        draw_placeholder_slot(ui, slot_px, None);
-                                    });
-                                    ui.add_space(gap);
-                                    ui.horizontal(|ui| {
-                                        draw_placeholder_slot(ui, slot_px, None);
-                                        ui.add_space(gap);
-                                        draw_placeholder_slot(ui, slot_px, None);
-                                    });
-                                });
-                                ui.add_space(10.0);
-                                ui.label(
-                                    RichText::new("→")
-                                        .color(Color32::from_rgb(65, 65, 65))
-                                        .size(22.0)
-                                        .strong(),
-                                );
-                                ui.add_space(10.0);
-                                draw_placeholder_slot(ui, slot_px, None);
-                            });
+                            draw_crafting_matrix(
+                                ui,
+                                state,
+                                2,
+                                2,
+                                slot_px,
+                                gap,
+                                shift_down,
+                                hotbar_swap_key,
+                                &mut hovered_tooltip,
+                            );
                         });
                     });
 
@@ -504,9 +492,258 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &mut UiState) -> Overl
             });
         });
 
-    // Click outside the inventory panel while holding a cursor stack drops it into the world.
+    finish_container_overlay(ctx, state, area_resp.response.rect, hovered_tooltip);
+    actions
+}
+
+/// Renders the server-authoritative 3x3 Crafting Table screen opened by right-clicking a crafting table.
+pub fn draw_crafting_table_overlay(ctx: &egui::Context, state: &mut UiState) -> OverlayActions {
+    let mut actions = OverlayActions::default();
+    draw_modal_backdrop(ctx, "voxel_craft_backdrop", 135);
+
+    let shift_down = ctx.input(|i| i.modifiers.shift);
+    let hotbar_swap_key = if ctx.wants_keyboard_input() {
+        None
+    } else {
+        pressed_hotbar_key(ctx)
+    };
+    let mut hovered_tooltip: Option<(ItemKind, Option<u8>)> = None;
+
+    let area_resp = egui::Area::new(Id::new("voxel_crafting_table_panel"))
+        .order(Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            let panel_frame = egui::Frame::default()
+                .fill(Color32::from_rgb(198, 198, 198))
+                .stroke(Stroke::new(2.5_f32, Color32::from_rgb(55, 55, 55)))
+                .inner_margin(Margin::same(14))
+                .corner_radius(CornerRadius::same(2));
+
+            panel_frame.show(ui, |ui| {
+                let slot_px = 36.0;
+                let gap = 3.0;
+                let grid_w = 9.0 * slot_px + 8.0 * gap;
+                ui.set_min_width(grid_w);
+
+                // Header bar
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Crafting Table")
+                            .color(Color32::from_rgb(40, 40, 44))
+                            .strong()
+                            .size(15.0),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close [E]").clicked() {
+                            actions.resume_game = true;
+                        }
+                        ui.label(
+                            RichText::new("LMB: Craft  •  Shift+LMB: Craft All")
+                                .color(Color32::from_rgb(80, 80, 86))
+                                .size(11.0),
+                        );
+                    });
+                });
+
+                ui.add_space(10.0);
+
+                // Centered 3x3 crafting grid -> output slot
+                ui.horizontal(|ui| {
+                    ui.add_space(56.0);
+                    draw_crafting_matrix(
+                        ui,
+                        state,
+                        3,
+                        3,
+                        slot_px,
+                        gap,
+                        shift_down,
+                        hotbar_swap_key,
+                        &mut hovered_tooltip,
+                    );
+                });
+
+                ui.add_space(14.0);
+
+                ui.label(
+                    RichText::new("Inventory")
+                        .color(Color32::from_rgb(55, 55, 60))
+                        .size(12.0),
+                );
+                ui.add_space(4.0);
+
+                draw_player_storage_and_hotbar(
+                    ui,
+                    state,
+                    slot_px,
+                    gap,
+                    shift_down,
+                    hotbar_swap_key,
+                    &mut hovered_tooltip,
+                );
+            });
+        });
+
+    finish_container_overlay(ctx, state, area_resp.response.rect, hovered_tooltip);
+    actions
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_crafting_matrix(
+    ui: &mut egui::Ui,
+    state: &mut UiState,
+    width: usize,
+    height: usize,
+    slot_px: f32,
+    gap: f32,
+    shift_down: bool,
+    hotbar_swap_key: Option<u8>,
+    hovered_tooltip: &mut Option<(ItemKind, Option<u8>)>,
+) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            for r in 0..height {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(gap);
+                    for c in 0..width {
+                        let slot_idx = (r * width + c) as u8;
+                        handle_crafting_input_slot(
+                            ui,
+                            state,
+                            slot_idx,
+                            slot_px,
+                            shift_down,
+                            hotbar_swap_key,
+                            hovered_tooltip,
+                        );
+                    }
+                });
+                if r + 1 < height {
+                    ui.add_space(gap);
+                }
+            }
+        });
+
+        ui.add_space(14.0);
+
+        let arrow_color = if state.crafting.output.is_some() {
+            Color32::from_rgb(40, 128, 52)
+        } else {
+            Color32::from_rgb(75, 75, 80)
+        };
+        ui.label(RichText::new("→").color(arrow_color).size(24.0).strong());
+
+        ui.add_space(14.0);
+
+        handle_crafting_output_slot(
+            ui,
+            state,
+            slot_px + 6.0,
+            shift_down,
+            hotbar_swap_key,
+            hovered_tooltip,
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_crafting_input_slot(
+    ui: &mut egui::Ui,
+    state: &mut UiState,
+    slot_idx: u8,
+    slot_px: f32,
+    shift_down: bool,
+    hotbar_swap_key: Option<u8>,
+    hovered_tooltip: &mut Option<(ItemKind, Option<u8>)>,
+) {
+    let stack = state.crafting.slot(slot_idx as usize);
+    let resp = draw_slot_frame(ui, slot_px, None, stack, false, &state.icons);
+
+    if resp.hovered() {
+        if let Some(s) = stack {
+            *hovered_tooltip = Some((s.kind, Some(s.count)));
+        }
+        if let Some(hb_slot) = hotbar_swap_key {
+            state.pending_commands.push(UiCommand::CraftingClickInput {
+                slot: slot_idx,
+                action: SlotClickAction::SwapHotbar(hb_slot),
+            });
+        }
+    }
+
+    if resp.clicked() {
+        let action = if shift_down {
+            SlotClickAction::ShiftLeft
+        } else {
+            SlotClickAction::Left
+        };
+        state.pending_commands.push(UiCommand::CraftingClickInput {
+            slot: slot_idx,
+            action,
+        });
+    } else if resp.secondary_clicked() {
+        state.pending_commands.push(UiCommand::CraftingClickInput {
+            slot: slot_idx,
+            action: SlotClickAction::Right,
+        });
+    } else if resp.middle_clicked() {
+        state.pending_commands.push(UiCommand::CraftingClickInput {
+            slot: slot_idx,
+            action: SlotClickAction::Middle,
+        });
+    }
+}
+
+fn handle_crafting_output_slot(
+    ui: &mut egui::Ui,
+    state: &mut UiState,
+    slot_px: f32,
+    shift_down: bool,
+    hotbar_swap_key: Option<u8>,
+    hovered_tooltip: &mut Option<(ItemKind, Option<u8>)>,
+) {
+    let output = state.crafting.output;
+    let resp = draw_slot_frame(ui, slot_px, None, output, output.is_some(), &state.icons);
+
+    if resp.hovered() {
+        if let Some(s) = output {
+            *hovered_tooltip = Some((s.kind, Some(s.count)));
+        }
+        if let Some(hb_slot) = hotbar_swap_key {
+            state.pending_commands.push(UiCommand::CraftingClickOutput {
+                action: SlotClickAction::SwapHotbar(hb_slot),
+            });
+        }
+    }
+
+    if resp.clicked() {
+        let action = if shift_down {
+            SlotClickAction::ShiftLeft
+        } else {
+            SlotClickAction::Left
+        };
+        state
+            .pending_commands
+            .push(UiCommand::CraftingClickOutput { action });
+    } else if resp.secondary_clicked() {
+        state.pending_commands.push(UiCommand::CraftingClickOutput {
+            action: SlotClickAction::Right,
+        });
+    } else if resp.middle_clicked() {
+        state.pending_commands.push(UiCommand::CraftingClickOutput {
+            action: SlotClickAction::Middle,
+        });
+    }
+}
+
+fn finish_container_overlay(
+    ctx: &egui::Context,
+    state: &mut UiState,
+    panel_rect: Rect,
+    hovered_tooltip: Option<(ItemKind, Option<u8>)>,
+) {
+    // Click outside the container panel while holding a cursor stack drops it into the world.
     if state.inventory.cursor().is_some() {
-        let panel_rect = area_resp.response.rect;
         let (primary_clicked, secondary_clicked, click_pos) = ctx.input(|i| {
             (
                 i.pointer.primary_clicked(),
@@ -564,8 +801,6 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &mut UiState) -> Overl
             );
         }
     }
-
-    actions
 }
 
 fn draw_creative_catalog_pane(

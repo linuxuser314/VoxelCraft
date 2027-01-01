@@ -1,10 +1,12 @@
 pub mod blocks;
+pub mod crafting;
 pub mod drops;
 pub mod inventory;
 pub mod items;
 pub mod mob;
 
 pub use blocks::*;
+pub use crafting::*;
 pub use drops::*;
 pub use inventory::*;
 pub use items::*;

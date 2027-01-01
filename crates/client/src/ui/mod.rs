@@ -7,8 +7,8 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window};
 use world::{
-    BlockRegistry, CreativeCatalogAction, GameMode, InventorySnapshot, ItemRegistry,
-    PlayerInventory, SlotClickAction, SlotDelta, SlotStack,
+    BlockRegistry, CraftingSnapshot, CreativeCatalogAction, GameMode, InventorySnapshot,
+    ItemRegistry, PlayerInventory, SlotClickAction, SlotDelta, SlotStack,
 };
 
 use crate::telemetry::DebugMetrics;
@@ -30,6 +30,7 @@ pub enum ActiveScreen {
     None,
     Pause,
     Inventory,
+    CraftingTable,
     Chat,
 }
 
@@ -47,6 +48,13 @@ pub enum UiCommand {
     SelectHotbarSlot(u8),
     InventoryClick {
         slot: u8,
+        action: SlotClickAction,
+    },
+    CraftingClickInput {
+        slot: u8,
+        action: SlotClickAction,
+    },
+    CraftingClickOutput {
         action: SlotClickAction,
     },
     InventoryDrop {
@@ -74,6 +82,8 @@ pub struct UiState {
     pub game_mode: GameMode,
     /// Client-side mirror of the server-authoritative 36-slot inventory, cursor, and XP.
     pub inventory: PlayerInventory,
+    /// Client-side mirror of the active 2x2 or 3x3 crafting grid and live output slot.
+    pub crafting: CraftingSnapshot,
     pub icons: UiIcons,
     pub active_item_name: String,
     pub mining_progress: f32,
@@ -122,6 +132,7 @@ impl UiOverlay {
                 // Start in Creative so spawning at y=165 hovers safely until you double-tap Space or press M.
                 game_mode: GameMode::Creative,
                 inventory: PlayerInventory::with_starter_hotbar(),
+                crafting: CraftingSnapshot::empty_2x2(),
                 icons: UiIcons::default(),
                 active_item_name: String::new(),
                 mining_progress: 0.0,
@@ -215,10 +226,34 @@ impl UiOverlay {
         self.refresh_active_item_name();
     }
 
+    pub fn open_crafting_table(&mut self, state: CraftingSnapshot, window: Option<&Window>) {
+        self.state.crafting = state;
+        self.state.active_screen = ActiveScreen::CraftingTable;
+        self.set_cursor_locked(false, window);
+    }
+
+    pub fn apply_crafting_state(&mut self, state: CraftingSnapshot) {
+        self.state.crafting = state;
+    }
+
+    pub fn on_crafting_closed(&mut self, window: Option<&Window>) {
+        self.state.crafting = CraftingSnapshot::empty_2x2();
+        if self.state.active_screen == ActiveScreen::CraftingTable {
+            self.state.active_screen = ActiveScreen::None;
+            self.set_cursor_locked(true, window);
+        }
+    }
+
     pub fn set_authoritative_game_mode(&mut self, mode: GameMode, window: Option<&Window>) {
         self.state.game_mode = mode;
-        if mode == GameMode::Spectator && self.state.active_screen == ActiveScreen::Inventory {
+        if mode == GameMode::Spectator
+            && matches!(
+                self.state.active_screen,
+                ActiveScreen::Inventory | ActiveScreen::CraftingTable
+            )
+        {
             self.state.active_screen = ActiveScreen::None;
+            self.state.crafting = CraftingSnapshot::empty_2x2();
             self.state.pending_commands.push(UiCommand::InventoryClose);
             self.set_cursor_locked(true, window);
         }
@@ -353,6 +388,17 @@ impl UiOverlay {
                         self.forward_to_egui(window, event);
                         InputTarget::Ui
                     }
+                    ActiveScreen::CraftingTable => {
+                        if pressed
+                            && !repeat
+                            && matches!(code, Some(KeyCode::Escape | KeyCode::KeyE))
+                        {
+                            self.close_inventory_and_lock(window);
+                            return InputTarget::Ui;
+                        }
+                        self.forward_to_egui(window, event);
+                        InputTarget::Ui
+                    }
                     ActiveScreen::Chat => {
                         if pressed {
                             match code {
@@ -481,6 +527,9 @@ impl UiOverlay {
                 ActiveScreen::Inventory => {
                     actions = overlays::draw_inventory_overlay(ctx, state);
                 }
+                ActiveScreen::CraftingTable => {
+                    actions = overlays::draw_crafting_table_overlay(ctx, state);
+                }
                 ActiveScreen::Pause => {
                     actions = overlays::draw_pause_overlay(ctx, state);
                 }
@@ -538,7 +587,10 @@ impl UiOverlay {
         }
 
         if actions.resume_game {
-            if self.state.active_screen == ActiveScreen::Inventory {
+            if matches!(
+                self.state.active_screen,
+                ActiveScreen::Inventory | ActiveScreen::CraftingTable
+            ) {
                 self.close_inventory_and_lock(window);
             } else {
                 self.close_screen_and_lock(window);
