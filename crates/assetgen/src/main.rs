@@ -1,7 +1,12 @@
+mod blocks_natural;
+mod blocks_wood_crops;
+mod blocks_workstations;
 mod canvas;
+mod items_food_tools;
+mod items_materials;
 mod migrate;
 
-use canvas::{Canvas, Rgb, Rgba, SIZE};
+use canvas::{Canvas, Rgb, SIZE};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::env;
@@ -215,8 +220,17 @@ fn fallback_tile(label: &str, opaque: bool) -> Canvas {
             c.set(x, y, color);
         }
     }
-    let _ = Rgba(0, 0, 0, 255);
     c
+}
+
+fn generate_block_texture(filename: &str) -> Option<Canvas> {
+    blocks_natural::generate(filename)
+        .or_else(|| blocks_wood_crops::generate(filename))
+        .or_else(|| blocks_workstations::generate(filename))
+}
+
+fn generate_item_texture(filename: &str) -> Option<Canvas> {
+    items_materials::generate(filename).or_else(|| items_food_tools::generate(filename))
 }
 
 fn run() -> Result<(), String> {
@@ -250,17 +264,18 @@ fn run() -> Result<(), String> {
     let do_blocks = !opts.items_only;
     let do_items = !opts.blocks_only;
 
-    // WIP: Turn 2 plugs modular block & item art generators in before this safety-net fallback pass.
     if do_blocks {
         fs::create_dir_all(&blocks_dir)
             .map_err(|e| format!("failed to create '{}': {e}", blocks_dir.display()))?;
         for fname in &block_files {
-            if !blocks_dir.join(fname).exists() {
-                let c = fallback_tile(fname, true);
-                emit_png(&blocks_dir, fname, &c, false, &mut stats)?;
-            } else {
-                stats.skipped += 1;
-            }
+            let canvas = match generate_block_texture(fname) {
+                Some(c) => c,
+                None => {
+                    eprintln!("[FALLBACK] block texture has no bespoke art: {fname}");
+                    fallback_tile(fname, true)
+                }
+            };
+            emit_png(&blocks_dir, fname, &canvas, opts.force, &mut stats)?;
         }
     }
 
@@ -268,12 +283,17 @@ fn run() -> Result<(), String> {
         fs::create_dir_all(&items_dir)
             .map_err(|e| format!("failed to create '{}': {e}", items_dir.display()))?;
         for item in &item_entries {
-            if !items_dir.join(&item.texture).exists() {
-                let c = fallback_tile(&item.name, false);
-                emit_png(&items_dir, &item.texture, &c, false, &mut stats)?;
-            } else {
-                stats.skipped += 1;
-            }
+            let canvas = match generate_item_texture(&item.texture) {
+                Some(c) => c,
+                None => {
+                    eprintln!(
+                        "[FALLBACK] item texture has no bespoke art: {} ({})",
+                        item.texture, item.name
+                    );
+                    fallback_tile(&item.name, false)
+                }
+            };
+            emit_png(&items_dir, &item.texture, &canvas, opts.force, &mut stats)?;
         }
     }
 
