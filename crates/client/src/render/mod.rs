@@ -1,4 +1,5 @@
 pub mod camera;
+pub mod drops;
 pub mod mesh;
 pub mod textures;
 
@@ -10,11 +11,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
-use world::{BLOCKS_JSON_PATH, BlockRegistry, CHUNK_SIZE, ChunkData, ChunkPos, World};
+use world::{
+    BLOCKS_JSON_PATH, BlockRegistry, CHUNK_SIZE, ChunkData, ChunkPos, DropSnapshot, DropUpdate,
+    ITEMS_JSON_PATH, ItemRegistry, World,
+};
 
 use crate::telemetry::{DebugMetrics, RenderStats};
 use crate::ui::UiOverlay;
 use camera::{Camera, Frustum};
+use drops::{ClientDropMirror, DropRenderer};
 use mesh::{ChunkMeshData, MeshBuffers, PackedVertex, mesh_chunk};
 use textures::BlockTextures;
 
@@ -174,8 +179,11 @@ pub struct Renderer {
     pub fog_start: f32,
     pub fog_end: f32,
     registry: BlockRegistry,
+    items: ItemRegistry,
     world: World,
     dirty_chunks: FxHashSet<ChunkPos>,
+    drop_mirror: ClientDropMirror,
+    drop_renderer: DropRenderer,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -205,6 +213,7 @@ pub struct Renderer {
 impl Renderer {
     pub async fn new(window: Arc<Window>) -> Self {
         let registry = BlockRegistry::load_from_file(BLOCKS_JSON_PATH);
+        let items = ItemRegistry::load_from_file(ITEMS_JSON_PATH);
 
         let size = window.inner_size();
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -420,13 +429,24 @@ impl Renderer {
             }],
         });
 
+        let drop_renderer = DropRenderer::new(
+            &device,
+            &queue,
+            config.format,
+            &bind_group_layout,
+            &items,
+        );
+
         Self {
             camera,
             fog_start,
             fog_end,
             registry,
+            items,
             world: World::new(),
             dirty_chunks: FxHashSet::default(),
+            drop_mirror: ClientDropMirror::new(),
+            drop_renderer,
             surface,
             device,
             queue,
@@ -472,6 +492,26 @@ impl Renderer {
 
     pub fn set_target_highlight(&mut self, target: Option<([i32; 3], f32)>) {
         self.target_highlight = target;
+    }
+
+    pub fn on_drop_spawned(&mut self, snap: DropSnapshot) {
+        self.drop_mirror.on_spawned(snap);
+    }
+
+    pub fn on_drops_updated(&mut self, updates: &[DropUpdate]) {
+        self.drop_mirror.on_updated(updates);
+    }
+
+    pub fn on_drops_removed(&mut self, ids: &[u64]) {
+        self.drop_mirror.on_removed(ids);
+    }
+
+    pub fn on_drop_picked_up(&mut self, id: u64) {
+        self.drop_mirror.on_picked_up(id);
+    }
+
+    pub fn advance_drops(&mut self, dt: f32) {
+        self.drop_mirror.advance(dt);
     }
 
     pub fn render_stats(&self) -> RenderStats {
@@ -691,6 +731,16 @@ impl Renderer {
                 .write_buffer(&self.outline_offset_buffer, 0, bytemuck::bytes_of(&origin));
         }
 
+        self.drop_renderer.prepare(
+            &self.device,
+            &self.queue,
+            &self.drop_mirror,
+            &self.camera,
+            &frustum,
+            &self.registry,
+            &self.items,
+        );
+
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture
@@ -785,7 +835,12 @@ impl Renderer {
                 }
             }
 
-            // 1c. Translucent blocks (water — back-to-front alpha blended)
+            // 1c. Dropped blocks, 2D items, and XP orbs (before translucent water so depth interacts cleanly)
+            let (drop_draws, drop_tris) = self.drop_renderer.render(&mut pass, &self.bind_group);
+            draw_calls += drop_draws;
+            triangles += drop_tris;
+
+            // 1d. Translucent blocks (water — back-to-front alpha blended)
             let mut translucent_list: Vec<(&ChunkMesh, f32)> = visible
                 .iter()
                 .copied()
@@ -803,7 +858,7 @@ impl Renderer {
                 }
             }
 
-            // 1d. Targeted block wireframe outline
+            // 1e. Targeted block wireframe outline
             if self.target_highlight.is_some() {
                 pass.set_pipeline(&self.outline_pipeline);
                 pass.set_bind_group(1, &self.outline_bind_group, &[]);

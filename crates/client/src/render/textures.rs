@@ -3,6 +3,7 @@ use std::path::Path;
 
 pub const TILE_SIZE: u32 = 16;
 pub const TEXTURE_DIR: &str = "assets/block-textures";
+pub const ITEM_TEXTURE_DIR: &str = "assets/textures/items";
 
 pub struct BlockTextures {
     pub view: wgpu::TextureView,
@@ -13,86 +14,125 @@ impl BlockTextures {
     /// Loads 16x16 PNG block textures listed by `BlockRegistry` from `assets/block-textures/`
     /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
     pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
-        let dir = Path::new(TEXTURE_DIR);
-        // WHY: Keep at least 2 array layers so D2Array views remain valid on all GPU backends
-        // even if blocks.json only references a single texture.
-        let num_layers = (texture_files.len() as u32).max(2);
-        let mip_level_count = TILE_SIZE.ilog2() + 1;
-
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Block Texture Array"),
-            size: wgpu::Extent3d {
-                width: TILE_SIZE,
-                height: TILE_SIZE,
-                depth_or_array_layers: num_layers,
-            },
-            mip_level_count,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-
-        for (layer_idx, file_name) in texture_files.iter().enumerate() {
-            let path = dir.join(file_name);
-            let mut pixels = load_tile(&path);
-            let mut w = TILE_SIZE;
-            let mut h = TILE_SIZE;
-
-            for mip in 0..mip_level_count {
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &texture,
-                        mip_level: mip,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: layer_idx as u32,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &pixels,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4 * w),
-                        rows_per_image: Some(h),
-                    },
-                    wgpu::Extent3d {
-                        width: w,
-                        height: h,
-                        depth_or_array_layers: 1,
-                    },
-                );
-
-                if mip + 1 < mip_level_count {
-                    let (next_pixels, next_w, next_h) = downsample_srgb_2x(&pixels, w, h);
-                    pixels = next_pixels;
-                    w = next_w;
-                    h = next_h;
-                }
-            }
-        }
-
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("Block Texture Array View"),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("Block Texture Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-
+        let (view, sampler) = load_texture_array(
+            device,
+            queue,
+            Path::new(TEXTURE_DIR),
+            "Block",
+            texture_files,
+        );
         Self { view, sampler }
     }
+}
+
+pub struct ItemTextures {
+    pub view: wgpu::TextureView,
+    pub sampler: wgpu::Sampler,
+}
+
+impl ItemTextures {
+    /// Loads 16x16 PNG item textures listed by `ItemRegistry` from `assets/textures/items/`
+    /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
+    pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
+        let (view, sampler) = load_texture_array(
+            device,
+            queue,
+            Path::new(ITEM_TEXTURE_DIR),
+            "Item",
+            texture_files,
+        );
+        Self { view, sampler }
+    }
+}
+
+fn load_texture_array(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    dir: &Path,
+    label_prefix: &str,
+    texture_files: &[String],
+) -> (wgpu::TextureView, wgpu::Sampler) {
+    // WHY: Keep at least 2 array layers so D2Array views remain valid on all GPU backends
+    // even if a registry references 0 or 1 texture.
+    let num_layers = (texture_files.len() as u32).max(2);
+    let mip_level_count = TILE_SIZE.ilog2() + 1;
+
+    let tex_label = format!("{label_prefix} Texture Array");
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(&tex_label),
+        size: wgpu::Extent3d {
+            width: TILE_SIZE,
+            height: TILE_SIZE,
+            depth_or_array_layers: num_layers,
+        },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+
+    for (layer_idx, file_name) in texture_files.iter().enumerate() {
+        let path = dir.join(file_name);
+        let mut pixels = load_tile(&path);
+        let mut w = TILE_SIZE;
+        let mut h = TILE_SIZE;
+
+        for mip in 0..mip_level_count {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: mip,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer_idx as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+
+            if mip + 1 < mip_level_count {
+                let (next_pixels, next_w, next_h) = downsample_srgb_2x(&pixels, w, h);
+                pixels = next_pixels;
+                w = next_w;
+                h = next_h;
+            }
+        }
+    }
+
+    let view_label = format!("{label_prefix} Texture Array View");
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some(&view_label),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+
+    let sampler_label = format!("{label_prefix} Texture Sampler");
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some(&sampler_label),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+
+    (view, sampler)
 }
 
 fn load_tile(path: &Path) -> Vec<u8> {

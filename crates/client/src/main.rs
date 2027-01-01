@@ -147,11 +147,18 @@ impl App {
                 }) => {
                     renderer.set_block(wx, wy, wz, block_id);
                 }
-                // KEEP: Consumed by client DropPool + instanced drop renderer in Part 2.
-                Ok(ServerToClient::DropSpawned(_))
-                | Ok(ServerToClient::DropsUpdated(_))
-                | Ok(ServerToClient::DropsRemoved(_))
-                | Ok(ServerToClient::DropPickedUp { .. }) => {}
+                Ok(ServerToClient::DropSpawned(snap)) => {
+                    renderer.on_drop_spawned(snap);
+                }
+                Ok(ServerToClient::DropsUpdated(updates)) => {
+                    renderer.on_drops_updated(&updates);
+                }
+                Ok(ServerToClient::DropsRemoved(ids)) => {
+                    renderer.on_drops_removed(&ids);
+                }
+                Ok(ServerToClient::DropPickedUp { id, .. }) => {
+                    renderer.on_drop_picked_up(id);
+                }
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }
@@ -278,6 +285,7 @@ impl ApplicationHandler for App {
                 let mut picked_block = None;
 
                 if let Some(renderer) = self.renderer.as_mut() {
+                    renderer.advance_drops(dt);
                     self.player.update(dt, renderer.world());
                     self.player.sync_camera(&mut renderer.camera);
 

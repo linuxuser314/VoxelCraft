@@ -11,36 +11,39 @@ errors=0
 write_header() {
     cat <<'EOF' > "$OUT_FILE"
 ==> APPLY_FORMAT_REMINDER <==
+Wrap your ENTIRE response payload inside ONE single outer 4-backtick code block
+(````text ... ````) and NEVER use triple backticks (```) inside doc comments or code.
+
 1. NEVER guess at a file, struct field, enum variant, or import you haven't seen.
    If missing, stop and emit:
-   <<<NEED>>>
+   === NEED ===
    path/to/file.rs
-   <<<END_NEED>>>
+   === END_NEED ===
 2. For EXISTING files, emit search/replace blocks scoped to whole logical blocks
    (functions, structs, impl methods, match arms). Each SEARCH must match ONCE:
-   <<<PATCH: path/to/file>>>
-   <<<SEARCH
+   === PATCH: path/to/file ===
+   === SEARCH ===
    ...exact existing lines...
-   ===
+   === REPLACE ===
    ...replacement lines...
-   >>>
-   <<<END_PATCH>>>
+   === END_SEARCH ===
+   === END_PATCH ===
 3. For NEW files, emit:
-   <<<FILE: path/to/file>>>
+   === FILE: path/to/file ===
    ...content...
-   <<<END_FILE>>>
-   Optional directives: <<<MKDIR: dir>>>, <<<DELETE: path>>>.
+   === END_FILE ===
+   Optional directives: === MKDIR: dir ===, === DELETE: path ===.
    Do not emit throwaway helper scripts unless requested. End every block with a trailing newline.
 4. Add `// WHY:` (non-obvious guards), `// KEEP:` (intentionally preserved hooks),
    and `// WIP:` (temporary stubs) comments so future pruning doesn't break intent.
 5. At the very end of every response containing patches/files, emit a conventional
    commit block (1-line summary <= 72 chars + 2-4 concise bullet points):
-   <<<COMMIT>>>
+   === COMMIT ===
    type(scope): concise summary
 
    - Key change or architectural reason
    - Cross-crate or protocol impact
-   <<<END_COMMIT>>>
+   === END_COMMIT ===
 
 EOF
 }
@@ -131,11 +134,16 @@ parse_need_from_clip() {
         line="${line#"${line%%[![:space:]]*}"}"
         line="${line%"${line##*[![:space:]]}"}"
 
-        if [[ "$line" == "<<<NEED>>>" ]]; then
+        # Ignore outer markdown code fences
+        if [[ "$line" =~ ^\`{3,} ]]; then
+            continue
+        fi
+
+        if [[ "$line" == "=== NEED ===" ]]; then
             saw_start=1
             in_block=1
             continue
-        elif [[ "$line" == "<<<END_NEED>>>" ]]; then
+        elif [[ "$line" == "=== END_NEED ===" ]]; then
             saw_end=1
             in_block=0
             continue
@@ -148,15 +156,15 @@ parse_need_from_clip() {
     done <<< "$clip"
 
     if [[ "$saw_start" -eq 0 ]]; then
-        echo "ERROR: No <<<NEED>>> marker found in clipboard." >&2
+        echo "ERROR: No === NEED === marker found in clipboard." >&2
         exit 1
     fi
     if [[ "$saw_end" -eq 0 ]]; then
-        echo "ERROR: Unclosed <<<NEED>>> block (missing <<<END_NEED>>>)." >&2
+        echo "ERROR: Unclosed === NEED === block (missing === END_NEED ===)." >&2
         exit 1
     fi
     if [[ "$found_any" -eq 0 ]]; then
-        echo "ERROR: <<<NEED>>> block is empty." >&2
+        echo "ERROR: === NEED === block is empty." >&2
         exit 1
     fi
 }

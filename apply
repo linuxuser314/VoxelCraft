@@ -121,16 +121,23 @@ PY
 echo "=== Applying changes ==="
 
 while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+
+    # Ignore outer markdown code fences (``` or ````)
+    if [[ "$line" =~ ^[[:space:]]*\`{3,} ]]; then
+        continue
+    fi
+
     # --- Active PATCH hunk capture ---
     if [[ "$patch_state" == "search" ]]; then
-        if [[ "$line" == "===" ]]; then
+        if [[ "$line" == "=== REPLACE ===" ]]; then
             patch_state="replace"
         else
             printf '%s\n' "$line" >> "$search_tmp"
         fi
         continue
     elif [[ "$patch_state" == "replace" ]]; then
-        if [[ "$line" == ">>>" ]]; then
+        if [[ "$line" == "=== END_SEARCH ===" ]]; then
             apply_hunk || true
             rm -f "$search_tmp" "$replace_tmp"
             search_tmp=""
@@ -144,7 +151,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 
     # --- Active COMMIT message capture ---
     if [[ "$in_commit" -eq 1 ]]; then
-        if [[ "$line" == "<<<END_COMMIT>>>" ]]; then
+        if [[ "$line" == "=== END_COMMIT ===" ]]; then
             in_commit=0
         else
             printf '%s\n' "$line" >> "$commit_tmp"
@@ -153,18 +160,18 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     fi
 
     # --- Top-level directives ---
-    if [[ "$line" =~ ^\<\<\<PATCH:\ *(.+)\>\>\>$ ]]; then
+    if [[ "$line" =~ ^===\ PATCH:\ *(.+)\ ===$ ]]; then
         flush_file
         patch_file=$(trim_ws "${BASH_REMATCH[1]}")
         patch_state="in_patch"
         patch_hunks=0
-    elif [[ "$line" == "<<<SEARCH" && "$patch_state" == "in_patch" ]]; then
+    elif [[ "$line" == "=== SEARCH ===" && "$patch_state" == "in_patch" ]]; then
         search_tmp=$(mktemp)
         replace_tmp=$(mktemp)
         patch_state="search"
-    elif [[ "$line" == "<<<END_PATCH>>>" ]]; then
+    elif [[ "$line" == "=== END_PATCH ===" ]]; then
         if [[ -z "$patch_file" ]]; then
-            echo "  [WARN]    Unexpected <<<END_PATCH>>> with no open patch" >&2
+            echo "  [WARN]    Unexpected === END_PATCH === with no open patch" >&2
         else
             printf "  [PATCHED] %s (%d hunk(s))\n" "$patch_file" "$patch_hunks"
             [[ "$patch_hunks" -gt 0 ]] && files_patched=$((files_patched + 1))
@@ -172,18 +179,18 @@ while IFS= read -r line || [[ -n "$line" ]]; do
             patch_state=""
             patch_hunks=0
         fi
-    elif [[ "$line" =~ ^\<\<\<FILE:\ *(.+)\>\>\>$ ]]; then
+    elif [[ "$line" =~ ^===\ FILE:\ *(.+)\ ===$ ]]; then
         flush_file
         current_file=$(trim_ws "${BASH_REMATCH[1]}")
         tmp_file=$(mktemp)
         current_lines=0
-    elif [[ "$line" == "<<<END_FILE>>>" ]]; then
+    elif [[ "$line" == "=== END_FILE ===" ]]; then
         if [[ -z "$current_file" ]]; then
-            echo "  [WARN]    Unexpected <<<END_FILE>>> with no open file" >&2
+            echo "  [WARN]    Unexpected === END_FILE === with no open file" >&2
         else
             flush_file
         fi
-    elif [[ "$line" =~ ^\<\<\<MKDIR:\ *(.+)\>\>\>$ ]]; then
+    elif [[ "$line" =~ ^===\ MKDIR:\ *(.+)\ ===$ ]]; then
         flush_file
         dir=$(trim_ws "${BASH_REMATCH[1]}")
         if mkdir -p "$dir"; then
@@ -193,7 +200,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
             printf "  [ERROR]   Failed to create directory %s\n" "$dir" >&2
             errors=$((errors + 1))
         fi
-    elif [[ "$line" =~ ^\<\<\<DELETE:\ *(.+)\>\>\>$ ]]; then
+    elif [[ "$line" =~ ^===\ DELETE:\ *(.+)\ ===$ ]]; then
         flush_file
         target=$(trim_ws "${BASH_REMATCH[1]}")
         if [[ -e "$target" ]]; then
@@ -207,7 +214,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         else
             printf "  [SKIP]    Delete target not found: %s\n" "$target"
         fi
-    elif [[ "$line" == "<<<COMMIT>>>" ]]; then
+    elif [[ "$line" == "=== COMMIT ===" ]]; then
         flush_file
         : > "$commit_tmp"
         in_commit=1
@@ -219,14 +226,14 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 done <<< "$input"
 
 if [[ -n "$current_file" ]]; then
-    echo "  [ERROR]   Unclosed file block: $current_file (missing <<<END_FILE>>>)" >&2
+    echo "  [ERROR]   Unclosed file block: $current_file (missing === END_FILE ===)" >&2
     rm -f "$tmp_file"
     tmp_file=""
     errors=$((errors + 1))
 fi
 
 if [[ -n "$patch_file" ]]; then
-    echo "  [ERROR]   Unclosed patch block: $patch_file (missing <<<END_PATCH>>>)" >&2
+    echo "  [ERROR]   Unclosed patch block: $patch_file (missing === END_PATCH ===)" >&2
     rm -f "$search_tmp" "$replace_tmp"
     search_tmp=""
     replace_tmp=""
@@ -234,7 +241,7 @@ if [[ -n "$patch_file" ]]; then
 fi
 
 if [[ "$in_commit" -eq 1 ]]; then
-    echo "  [ERROR]   Unclosed <<<COMMIT>>> block (missing <<<END_COMMIT>>>)" >&2
+    echo "  [ERROR]   Unclosed === COMMIT === block (missing === END_COMMIT ===)" >&2
     errors=$((errors + 1))
 fi
 
@@ -246,10 +253,10 @@ echo "  Deleted: $items_deleted item(s)"
 echo "  Errors:  $errors"
 
 if [[ "$files_created" -eq 0 && "$files_updated" -eq 0 && "$files_patched" -eq 0 && "$dirs_created" -eq 0 && "$items_deleted" -eq 0 ]]; then
-    if [[ "$input" == *"<<<NEED>>>"* ]]; then
-        echo "Clipboard contains a <<<NEED>>> block — run ./dump --clip instead of ./apply." >&2
+    if [[ "$input" == *"=== NEED ==="* ]]; then
+        echo "Clipboard contains a === NEED === block — run ./dump --clip instead of ./apply." >&2
     else
-        echo "No <<<FILE / PATCH / MKDIR / DELETE>>> directives found." >&2
+        echo "No === FILE / PATCH / MKDIR / DELETE === directives found." >&2
     fi
     exit 1
 fi
@@ -276,5 +283,5 @@ if [[ "$auto_commit" -eq 1 && "$has_commit" -eq 1 && -s "$commit_tmp" ]]; then
         echo "  [WARN] Not inside a git repository; skipping commit." >&2
     fi
 elif [[ "$auto_commit" -eq 1 && "$has_commit" -eq 0 ]]; then
-    echo "  [INFO] No <<<COMMIT>>> block found; changes left staged/unstaged."
+    echo "  [INFO] No === COMMIT === block found; changes left staged/unstaged."
 fi
