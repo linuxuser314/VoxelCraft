@@ -103,59 +103,86 @@ parse_need_from_clip() {
         exit 1
     fi
 
+    local clip
+    clip=$(pbpaste)
+
+    if [[ -z "${clip//[[:space:]]/}" ]]; then
+        echo "ERROR: Clipboard is empty." >&2
+        exit 1
+    fi
+
+    local saw_start=0
+    local saw_end=0
     local in_block=0
     local found_any=0
+
     while IFS= read -r line || [[ -n "$line" ]]; do
+        # Strip leading/trailing whitespace and CR
+        line="${line%$'\r'}"
         line="${line#"${line%%[![:space:]]*}"}"
         line="${line%"${line##*[![:space:]]}"}"
+
         if [[ "$line" == "<<<NEED>>>" ]]; then
+            saw_start=1
             in_block=1
             continue
         elif [[ "$line" == "<<<END_NEED>>>" ]]; then
+            saw_end=1
             in_block=0
             continue
         fi
+
         if [[ "$in_block" -eq 1 && -n "$line" && "$line" != \#* ]]; then
             echo "$line"
             found_any=1
         fi
-    done < <(pbpaste)
+    done <<< "$clip"
 
+    if [[ "$saw_start" -eq 0 ]]; then
+        echo "ERROR: No <<<NEED>>> marker found in clipboard." >&2
+        exit 1
+    fi
+    if [[ "$saw_end" -eq 0 ]]; then
+        echo "ERROR: Unclosed <<<NEED>>> block (missing <<<END_NEED>>>)." >&2
+        exit 1
+    fi
     if [[ "$found_any" -eq 0 ]]; then
-        # Fallback: treat raw non-empty lines as paths if no <<<NEED>>> wrapper was copied
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            line="${line#"${line%%[![:space:]]*}"}"
-            line="${line%"${line##*[![:space:]]}"}"
-            if [[ -n "$line" && "$line" != \#* && "$line" != \<\<\<* ]]; then
-                echo "$line"
-            fi
-        done < <(pbpaste)
+        echo "ERROR: <<<NEED>>> block is empty." >&2
+        exit 1
     fi
 }
 
-if [[ "${1:-}" == "lines" ]]; then
+cmd="${1:-}"
+
+if [[ "$cmd" == "lines" ]]; then
     cmd_lines
     exit 0
+fi
+
+# Collect target files BEFORE truncating dump.txt
+targets=()
+if [[ -z "$cmd" || "$cmd" == "--clip" ]]; then
+    parsed=$(parse_need_from_clip)
+    while IFS= read -r file; do
+        [[ -n "$file" ]] && targets+=("$file")
+    done <<< "$parsed"
+elif [[ "$cmd" == "all" ]]; then
+    while IFS= read -r file; do
+        [[ -n "$file" ]] && targets+=("$file")
+    done < <(gather_all_files)
+else
+    for file in "$@"; do
+        targets+=("$file")
+    done
 fi
 
 : > "$OUT_FILE"
 write_header
 
 echo "=== Dumping project to $OUT_FILE ==="
-
-if [[ "${1:-}" == "--clip" ]]; then
-    while IFS= read -r file; do
-        [[ -n "$file" ]] && add_file "$file"
-    done < <(parse_need_from_clip)
-elif [[ "$#" -gt 0 ]]; then
-    for file in "$@"; do
-        add_file "$file"
-    done
-else
-    while IFS= read -r file; do
-        [[ -n "$file" ]] && add_file "$file"
-    done < <(gather_all_files)
-fi
+for file in "${targets[@]}"; do
+    add_file "$file"
+done
 
 echo "=== Summary ==="
 echo "  Files copied: $file_count"
