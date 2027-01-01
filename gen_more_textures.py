@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 """
 Stdlib-only asset organizer for VoxelCraft:
