@@ -8,6 +8,17 @@ file_count=0
 total_lines=0
 errors=0
 
+cat <<'EOF' > "$OUT_FILE"
+==> APPLY_FORMAT_REMINDER <==
+Output all file patches using ./apply directives (NOT cat/bash scripts):
+  <<<FILE: path/to/file>>>
+  ...content...
+  <<<END_FILE>>>
+Optional directives: <<<MKDIR: dir>>>, <<<DELETE: path>>>.
+End every file block with a trailing newline.
+
+EOF
+
 echo "=== Dumping project to $OUT_FILE ==="
 
 add_file() {

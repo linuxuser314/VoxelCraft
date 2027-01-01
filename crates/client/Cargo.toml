@@ -15,8 +15,12 @@ dos-resistant-hash = ["world/server", "server/dos-resistant-hash"]
 world = { path = "../world" }
 server = { path = "../server" }
 bytemuck.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
 glam.workspace = true
 image.workspace = true
+libc.workspace = true
 pollster.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

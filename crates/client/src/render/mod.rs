@@ -7,10 +7,12 @@ use glam::Vec3;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 use world::{BLOCKS_JSON_PATH, BlockRegistry, CHUNK_SIZE, ChunkData, ChunkPos, World};
 
+use crate::telemetry::{DebugMetrics, RenderStats};
 use crate::ui::UiOverlay;
 use camera::{Camera, Frustum};
 use mesh::{ChunkMeshData, MeshBuffers, PackedVertex, mesh_chunk};
@@ -31,6 +33,7 @@ struct GpuSubMesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     num_indices: u32,
+    bytes: u64,
 }
 
 struct ChunkMesh {
@@ -38,6 +41,96 @@ struct ChunkMesh {
     cutout: Option<GpuSubMesh>,
     translucent: Option<GpuSubMesh>,
     offset_bind_group: wgpu::BindGroup,
+}
+
+impl ChunkMesh {
+    fn total_bytes(&self) -> u64 {
+        let sub_bytes = |s: &Option<GpuSubMesh>| s.as_ref().map_or(0, |m| m.bytes);
+        sub_bytes(&self.opaque) + sub_bytes(&self.cutout) + sub_bytes(&self.translucent) + 16
+    }
+}
+
+/// Optional hardware GPU pass timer using `wgpu::Features::TIMESTAMP_QUERY`.
+/// Uses a single-slot async readback state machine so it never maps an in-flight buffer.
+struct GpuTimer {
+    query_set: wgpu::QuerySet,
+    resolve_buffer: wgpu::Buffer,
+    readback_buffer: wgpu::Buffer,
+    in_flight: bool,
+    map_status: Arc<AtomicU8>, // 0 = pending, 1 = ready, 2 = error
+    smoothed_ms: Option<f64>,
+}
+
+impl GpuTimer {
+    fn new(device: &wgpu::Device) -> Self {
+        let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("Voxel Pass Timestamp Queries"),
+            ty: wgpu::QueryType::Timestamp,
+            count: 2,
+        });
+        let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Timestamp Resolve Buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Timestamp Readback Buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Self {
+            query_set,
+            resolve_buffer,
+            readback_buffer,
+            in_flight: false,
+            map_status: Arc::new(AtomicU8::new(0)),
+            smoothed_ms: None,
+        }
+    }
+
+    fn poll_result(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if !self.in_flight {
+            return;
+        }
+        device.poll(wgpu::Maintain::Poll);
+        match self.map_status.load(Ordering::Acquire) {
+            1 => {
+                {
+                    let view = self.readback_buffer.slice(..).get_mapped_range();
+                    let timestamps: &[u64] = bytemuck::cast_slice(&view);
+                    if timestamps.len() >= 2 && timestamps[1] >= timestamps[0] {
+                        let ticks = timestamps[1] - timestamps[0];
+                        let ms = ticks as f64 * queue.get_timestamp_period() as f64 * 1e-6;
+                        if ms.is_finite() && ms >= 0.0 && ms < 1000.0 {
+                            self.smoothed_ms = Some(match self.smoothed_ms {
+                                Some(prev) => prev * 0.85 + ms * 0.15,
+                                None => ms,
+                            });
+                        }
+                    }
+                }
+                self.readback_buffer.unmap();
+                self.in_flight = false;
+            }
+            2 => {
+                self.in_flight = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn begin_readback(&mut self) {
+        self.map_status.store(0, Ordering::Release);
+        let status = self.map_status.clone();
+        self.readback_buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |res| {
+                status.store(if res.is_ok() { 1 } else { 2 }, Ordering::Release);
+            });
+        self.in_flight = true;
+    }
 }
 
 pub struct Renderer {
@@ -59,6 +152,13 @@ pub struct Renderer {
     bind_group: wgpu::BindGroup,
     offset_bind_group_layout: wgpu::BindGroupLayout,
     chunk_meshes: FxHashMap<ChunkPos, ChunkMesh>,
+    adapter_name: String,
+    backend_name: String,
+    gpu_mesh_bytes: u64,
+    last_visible_chunks: usize,
+    last_draw_calls: usize,
+    last_triangles: u64,
+    gpu_timer: Option<GpuTimer>,
 }
 
 impl Renderer {
@@ -80,10 +180,32 @@ impl Renderer {
             .await
             .expect("Failed to find a suitable GPU adapter");
 
+        let adapter_info = adapter.get_info();
+        let adapter_name = adapter_info.name;
+        let backend_name = format!("{:?}", adapter_info.backend);
+
+        let timestamps_supported = adapter
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY);
+        let required_features = if timestamps_supported {
+            wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        };
+
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default(), None)
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: Some("VoxelCraft Device"),
+                    required_features,
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .expect("Failed to create GPU device");
+
+        let gpu_timer = timestamps_supported.then(|| GpuTimer::new(&device));
 
         let caps = surface.get_capabilities(&adapter);
         let format = caps
@@ -250,11 +372,43 @@ impl Renderer {
             bind_group,
             offset_bind_group_layout,
             chunk_meshes: FxHashMap::default(),
+            adapter_name,
+            backend_name,
+            gpu_mesh_bytes: 0,
+            last_visible_chunks: 0,
+            last_draw_calls: 0,
+            last_triangles: 0,
+            gpu_timer,
         }
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.config.format
     }
 
     pub fn world(&self) -> &World {
         &self.world
+    }
+
+    pub fn render_stats(&self) -> RenderStats {
+        RenderStats {
+            adapter_name: self.adapter_name.clone(),
+            backend_name: self.backend_name.clone(),
+            loaded_chunks: self.world.chunks.len(),
+            meshed_chunks: self.chunk_meshes.len(),
+            visible_chunks: self.last_visible_chunks,
+            dirty_chunks: self.dirty_chunks.len(),
+            draw_calls: self.last_draw_calls,
+            triangles: self.last_triangles,
+            voxel_ram_bytes: (self.world.chunks.len() * std::mem::size_of::<ChunkData>()) as u64,
+            gpu_mesh_bytes: self.gpu_mesh_bytes,
+            gpu_pass_ms: self.gpu_timer.as_ref().and_then(|t| t.smoothed_ms),
+            gpu_timestamps_supported: self.gpu_timer.is_some(),
+        }
     }
 
     pub fn mark_column_loaded(&mut self, cx: i32, cz: i32) {
@@ -277,7 +431,9 @@ impl Renderer {
     pub fn remove_chunk(&mut self, pos: ChunkPos) {
         self.world.unload_chunk(pos);
         self.dirty_chunks.remove(&pos);
-        self.chunk_meshes.remove(&pos);
+        if let Some(removed) = self.chunk_meshes.remove(&pos) {
+            self.gpu_mesh_bytes = self.gpu_mesh_bytes.saturating_sub(removed.total_bytes());
+        }
     }
 
     /// Builds up to `max_meshes` dirty chunk meshes in parallel (closest to camera first)
@@ -328,14 +484,18 @@ impl Renderer {
             let translucent = upload_sub_mesh(&self.device, &mesh_data.translucent);
 
             if opaque.is_none() && cutout.is_none() && translucent.is_none() {
-                self.chunk_meshes.remove(&pos);
+                if let Some(removed) = self.chunk_meshes.remove(&pos) {
+                    self.gpu_mesh_bytes = self.gpu_mesh_bytes.saturating_sub(removed.total_bytes());
+                }
                 continue;
             }
 
             if let Some(existing) = self.chunk_meshes.get_mut(&pos) {
+                self.gpu_mesh_bytes = self.gpu_mesh_bytes.saturating_sub(existing.total_bytes());
                 existing.opaque = opaque;
                 existing.cutout = cutout;
                 existing.translucent = translucent;
+                self.gpu_mesh_bytes += existing.total_bytes();
             } else {
                 let offset: [f32; 4] = [
                     (pos.x * CHUNK_SIZE as i32) as f32,
@@ -359,15 +519,14 @@ impl Renderer {
                     }],
                 });
 
-                self.chunk_meshes.insert(
-                    pos,
-                    ChunkMesh {
-                        opaque,
-                        cutout,
-                        translucent,
-                        offset_bind_group,
-                    },
-                );
+                let mesh = ChunkMesh {
+                    opaque,
+                    cutout,
+                    translucent,
+                    offset_bind_group,
+                };
+                self.gpu_mesh_bytes += mesh.total_bytes();
+                self.chunk_meshes.insert(pos, mesh);
             }
         }
     }
@@ -382,7 +541,16 @@ impl Renderer {
         }
     }
 
-    pub fn render(&mut self, ui: &mut UiOverlay) -> Result<(), wgpu::SurfaceError> {
+    pub fn render(
+        &mut self,
+        window: &Window,
+        ui: &mut UiOverlay,
+        metrics: &mut DebugMetrics,
+    ) -> Result<(), wgpu::SurfaceError> {
+        if let Some(timer) = self.gpu_timer.as_mut() {
+            timer.poll_result(&self.device, &self.queue);
+        }
+
         let view_proj = self.camera.build_view_proj();
         let frustum = Frustum::from_view_proj(view_proj);
         let uniform = CameraUniform {
@@ -428,8 +596,22 @@ impl Renderer {
             }
         }
 
+        let mut draw_calls = 0usize;
+        let mut triangles = 0u64;
+        let record_timestamps = self.gpu_timer.as_ref().is_some_and(|t| !t.in_flight);
+
         // Pass 1: 3D voxel world (opaque -> cutout -> back-to-front translucent)
         {
+            let timestamp_writes = if record_timestamps {
+                self.gpu_timer.as_ref().map(|t| wgpu::RenderPassTimestampWrites {
+                    query_set: &t.query_set,
+                    beginning_of_pass_write_index: Some(0),
+                    end_of_pass_write_index: Some(1),
+                })
+            } else {
+                None
+            };
+
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Voxel Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -453,7 +635,7 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes,
                 occlusion_query_set: None,
             });
 
@@ -464,6 +646,8 @@ impl Renderer {
             for &(mesh, _) in &visible {
                 if let Some(sub) = &mesh.opaque {
                     draw_sub_mesh(&mut pass, &mesh.offset_bind_group, sub);
+                    draw_calls += 1;
+                    triangles += (sub.num_indices / 3) as u64;
                 }
             }
 
@@ -472,6 +656,8 @@ impl Renderer {
             for &(mesh, _) in &visible {
                 if let Some(sub) = &mesh.cutout {
                     draw_sub_mesh(&mut pass, &mesh.offset_bind_group, sub);
+                    draw_calls += 1;
+                    triangles += (sub.num_indices / 3) as u64;
                 }
             }
 
@@ -487,15 +673,45 @@ impl Renderer {
                 for (mesh, _) in translucent_list {
                     if let Some(sub) = &mesh.translucent {
                         draw_sub_mesh(&mut pass, &mesh.offset_bind_group, sub);
+                        draw_calls += 1;
+                        triangles += (sub.num_indices / 3) as u64;
                     }
                 }
             }
         }
 
-        // Pass 2: UI / HUD cover overlay on top of the 3D world
-        ui.render_pass(&self.device, &self.queue, &mut encoder, &view);
+        if record_timestamps {
+            if let Some(timer) = self.gpu_timer.as_ref() {
+                encoder.resolve_query_set(&timer.query_set, 0..2, &timer.resolve_buffer, 0);
+                encoder.copy_buffer_to_buffer(&timer.resolve_buffer, 0, &timer.readback_buffer, 0, 16);
+            }
+        }
 
-        self.queue.submit(std::iter::once(encoder.finish()));
+        self.last_visible_chunks = visible.len();
+        self.last_draw_calls = draw_calls;
+        self.last_triangles = triangles;
+        metrics.render = self.render_stats();
+
+        // Pass 2: UI / HUD / egui overlay on top of the 3D world
+        let ui_cmds = ui.render_pass(
+            window,
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &view,
+            [self.config.width, self.config.height],
+            metrics,
+        );
+
+        self.queue
+            .submit(ui_cmds.into_iter().chain(std::iter::once(encoder.finish())));
+
+        if record_timestamps {
+            if let Some(timer) = self.gpu_timer.as_mut() {
+                timer.begin_readback();
+            }
+        }
+
         output.present();
         Ok(())
     }
@@ -505,20 +721,23 @@ fn upload_sub_mesh(device: &wgpu::Device, bufs: &MeshBuffers) -> Option<GpuSubMe
     if bufs.is_empty() {
         return None;
     }
+    let vert_bytes = bytemuck::cast_slice(&bufs.vertices);
+    let idx_bytes = bytemuck::cast_slice(&bufs.indices);
     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Chunk Vertex Buffer"),
-        contents: bytemuck::cast_slice(&bufs.vertices),
+        contents: vert_bytes,
         usage: wgpu::BufferUsages::VERTEX,
     });
     let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Chunk Index Buffer"),
-        contents: bytemuck::cast_slice(&bufs.indices),
+        contents: idx_bytes,
         usage: wgpu::BufferUsages::INDEX,
     });
     Some(GpuSubMesh {
         vertex_buffer,
         index_buffer,
         num_indices: bufs.indices.len() as u32,
+        bytes: (vert_bytes.len() + idx_bytes.len()) as u64,
     })
 }
 
