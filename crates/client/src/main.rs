@@ -87,6 +87,9 @@ impl App {
                 UiCommand::CraftingClickOutput { action } => {
                     ClientToServer::CraftingClickOutput { action }
                 }
+                UiCommand::DragDistribute { mode, slots } => {
+                    ClientToServer::DragDistribute { mode, slots }
+                }
                 UiCommand::InventoryDrop { whole_stack } => {
                     ClientToServer::InventoryDrop { whole_stack }
                 }

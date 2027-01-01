@@ -5,12 +5,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockInteraction, BlockRegistry, ChunkData,
-    ChunkPos, CraftingGrid, CraftingMode, CraftingSnapshot, CreativeCatalogAction,
-    DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind, DropPool, DropSnapshot,
-    DropTable, DropUpdate, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, InventorySnapshot,
-    ItemKind, ItemRegistry, PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry, SlotClickAction,
-    SlotDelta, SlotStack, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, dedup_slot_deltas,
-    is_block_solid,
+    ChunkPos, ContainerSlot, CraftingGrid, CraftingMode, CraftingSnapshot, CreativeCatalogAction,
+    DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DragDistributeMode, DropKind, DropPool,
+    DropSnapshot, DropTable, DropUpdate, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter,
+    InventorySnapshot, ItemKind, ItemRegistry, PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry,
+    SlotClickAction, SlotDelta, SlotStack, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World,
+    dedup_slot_deltas, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -62,6 +62,10 @@ pub enum ClientToServer {
     },
     CraftingClickOutput {
         action: SlotClickAction,
+    },
+    DragDistribute {
+        mode: DragDistributeMode,
+        slots: Vec<ContainerSlot>,
     },
     InventoryDrop {
         whole_stack: bool,
@@ -345,6 +349,10 @@ impl ServerState {
                 self.handle_crafting_click_output(action, tx);
                 true
             }
+            ClientToServer::DragDistribute { mode, slots } => {
+                self.handle_drag_distribute(mode, &slots, tx);
+                true
+            }
             ClientToServer::InventoryDrop { whole_stack } => {
                 self.handle_inventory_drop(whole_stack, tx);
                 true
@@ -593,6 +601,30 @@ impl ServerState {
         }
     }
 
+    fn handle_drag_distribute(
+        &mut self,
+        mode: DragDistributeMode,
+        slots: &[ContainerSlot],
+        tx: &Sender<ServerToClient>,
+    ) {
+        let res = self.crafting.apply_drag_distribute(
+            mode,
+            slots,
+            &mut self.inventory,
+            self.player_game_mode,
+            &self.items,
+            &self.recipes,
+        );
+        if res.inventory_changed {
+            self.send_inventory_delta(res.inventory_deltas, None, tx);
+        }
+        if res.crafting_changed {
+            let _ = tx.send(ServerToClient::CraftingUpdated(
+                self.crafting.snapshot(self.crafting_mode),
+            ));
+        }
+    }
+
     fn return_crafting_grid_to_inventory(&mut self, tx: &Sender<ServerToClient>) -> bool {
         let (overflow, deltas, grid_changed) = self
             .crafting
@@ -697,7 +729,8 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         drop_table,
         world: World::new(),
         drops: DropPool::new(),
-        inventory: PlayerInventory::with_starter_hotbar(),
+        // Start with an empty hotbar/inventory now that Creative catalog & crafting exist.
+        inventory: PlayerInventory::new(),
         crafting: CraftingGrid::new_2x2(),
         crafting_mode: CraftingMode::Inventory2x2,
         player_chunk: None,

@@ -532,7 +532,23 @@ impl CraftingSnapshot {
     }
 }
 
-/// Result of executing a click against a crafting input or output slot.
+/// Distribution strategy for Minecraft-style drag-to-distribute across container slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragDistributeMode {
+    /// Left-mouse drag: splits the cursor stack evenly across targeted slots, keeping remainder on cursor.
+    EvenSplit,
+    /// Right-mouse drag: places 1 item into each targeted slot in drag order until cursor is depleted.
+    SingleEach,
+}
+
+/// Identifies a writable slot across player inventory (`0..36`) and the active crafting grid (`0..4` or `0..9`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContainerSlot {
+    Inventory(u8),
+    CraftingInput(u8),
+}
+
+/// Result of executing a click or drag-distribute against crafting/inventory slots.
 #[derive(Clone, Debug, Default)]
 pub struct CraftingActionResult {
     pub crafting_changed: bool,
@@ -855,6 +871,116 @@ impl CraftingGrid {
         res
     }
 
+    /// Server-authoritative drag-to-distribute from the held cursor across any ordered set of
+    /// player inventory and crafting input slots (strictly item-conserving and dupe-proof).
+    pub fn apply_drag_distribute(
+        &mut self,
+        drag_mode: DragDistributeMode,
+        targets: &[ContainerSlot],
+        inventory: &mut PlayerInventory,
+        game_mode: GameMode,
+        items: &ItemRegistry,
+        recipes: &RecipeRegistry,
+    ) -> CraftingActionResult {
+        let mut res = CraftingActionResult::default();
+        if game_mode == GameMode::Spectator || targets.is_empty() {
+            return res;
+        }
+        let Some(cursor) = inventory.cursor() else {
+            return res;
+        };
+
+        let max_stack = cursor.kind.max_stack(items);
+        let craft_len = self.slot_count();
+
+        // Deduplicate & validate targets in drag order (capped at total unique container slots).
+        let mut valid: Vec<ContainerSlot> = Vec::with_capacity(targets.len().min(INVENTORY_SLOTS + MAX_CRAFTING_SLOTS));
+        for &target in targets {
+            if valid.contains(&target) {
+                continue;
+            }
+            let current = match target {
+                ContainerSlot::Inventory(idx) if (idx as usize) < INVENTORY_SLOTS => {
+                    inventory.slot(idx as usize)
+                }
+                ContainerSlot::CraftingInput(idx) if (idx as usize) < craft_len => {
+                    self.slots[idx as usize]
+                }
+                _ => continue,
+            };
+            let eligible = match current {
+                None => true,
+                Some(s) => s.kind == cursor.kind && s.count < max_stack,
+            };
+            if eligible {
+                valid.push(target);
+            }
+        }
+
+        if valid.is_empty() {
+            return res;
+        }
+
+        let share = match drag_mode {
+            DragDistributeMode::EvenSplit => cursor.count / (valid.len() as u8),
+            DragDistributeMode::SingleEach => 1,
+        };
+        if share == 0 {
+            return res;
+        }
+
+        let mut remaining = cursor.count;
+        let mut raw_deltas = Vec::new();
+        for target in valid {
+            if remaining == 0 {
+                break;
+            }
+            let current_count = match target {
+                ContainerSlot::Inventory(idx) => {
+                    inventory.slot(idx as usize).map_or(0, |s| s.count)
+                }
+                ContainerSlot::CraftingInput(idx) => {
+                    self.slots[idx as usize].map_or(0, |s| s.count)
+                }
+            };
+            let space = max_stack.saturating_sub(current_count);
+            let add = share.min(space).min(remaining);
+            if add == 0 {
+                continue;
+            }
+            let next_stack = Some(SlotStack {
+                kind: cursor.kind,
+                count: current_count + add,
+            });
+            match target {
+                ContainerSlot::Inventory(idx) => {
+                    if let Some(delta) = inventory.set_slot(idx as usize, next_stack) {
+                        raw_deltas.push(delta);
+                        res.inventory_changed = true;
+                    }
+                }
+                ContainerSlot::CraftingInput(idx) => {
+                    self.slots[idx as usize] = next_stack;
+                    res.crafting_changed = true;
+                }
+            }
+            remaining -= add;
+        }
+
+        if remaining != cursor.count {
+            inventory.set_cursor(SlotStack::new(cursor.kind, remaining));
+            res.inventory_changed = true;
+        }
+        if res.crafting_changed {
+            self.recompute_output(recipes);
+        }
+        if !raw_deltas.is_empty() {
+            res.inventory_deltas = dedup_slot_deltas(inventory, raw_deltas);
+        }
+
+        res
+    }
+
     /// Returns every occupied crafting grid slot back into `inventory`, collecting any
     /// overflow stacks that should be dropped into the world when closing the screen.
     pub fn clear_into_inventory(
@@ -891,6 +1017,83 @@ impl CraftingGrid {
         }
         self.recompute_output(recipes);
     }
+}
+
+/// Pure read-only preview of a drag-distribute operation mirroring `CraftingGrid::apply_drag_distribute`.
+/// Returns `(projected_cursor_remaining, projected_slot_stacks)` for live client UI feedback.
+pub fn preview_drag_distribute(
+    drag_mode: DragDistributeMode,
+    cursor: SlotStack,
+    targets: &[ContainerSlot],
+    inventory: &PlayerInventory,
+    crafting: &CraftingSnapshot,
+    max_stack: u8,
+) -> (u8, Vec<(ContainerSlot, SlotStack)>) {
+    let (w, h) = crafting.mode.dims();
+    let craft_len = w * h;
+    let mut valid: Vec<ContainerSlot> =
+        Vec::with_capacity(targets.len().min(INVENTORY_SLOTS + MAX_CRAFTING_SLOTS));
+
+    for &target in targets {
+        if valid.contains(&target) {
+            continue;
+        }
+        let current = match target {
+            ContainerSlot::Inventory(idx) if (idx as usize) < INVENTORY_SLOTS => {
+                inventory.slot(idx as usize)
+            }
+            ContainerSlot::CraftingInput(idx) if (idx as usize) < craft_len => {
+                crafting.slot(idx as usize)
+            }
+            _ => continue,
+        };
+        let eligible = match current {
+            None => true,
+            Some(s) => s.kind == cursor.kind && s.count < max_stack,
+        };
+        if eligible {
+            valid.push(target);
+        }
+    }
+
+    if valid.is_empty() {
+        return (cursor.count, Vec::new());
+    }
+
+    let share = match drag_mode {
+        DragDistributeMode::EvenSplit => cursor.count / (valid.len() as u8),
+        DragDistributeMode::SingleEach => 1,
+    };
+    if share == 0 {
+        return (cursor.count, Vec::new());
+    }
+
+    let mut remaining = cursor.count;
+    let mut projected = Vec::with_capacity(valid.len());
+    for target in valid {
+        if remaining == 0 {
+            break;
+        }
+        let current_count = match target {
+            ContainerSlot::Inventory(idx) => inventory.slot(idx as usize).map_or(0, |s| s.count),
+            ContainerSlot::CraftingInput(idx) => crafting.slot(idx as usize).map_or(0, |s| s.count),
+        };
+        let space = max_stack.saturating_sub(current_count);
+        let add = share.min(space).min(remaining);
+        if add == 0 {
+            continue;
+        }
+        projected.push((
+            target,
+            SlotStack {
+                kind: cursor.kind,
+                count: current_count + add,
+            },
+        ));
+        remaining -= add;
+    }
+
+    (remaining, projected)
 }
 
 /// Collapses multiple writes to the same inventory slot into one delta per slot using final state.
@@ -1126,5 +1329,97 @@ mod tests {
         assert!(res.crafting_changed && res.inventory_changed);
         assert_eq!(inv.slot(0).map(|s| s.count), Some(62));
         assert_eq!(grid.slot(0).map(|s| s.count), Some(4));
+    }
+
+    #[test]
+    fn drag_distribute_even_split_across_2x2_crafts_table() {
+        let recipes = test_recipes();
+        let items = ItemRegistry::empty();
+        let mut inv = PlayerInventory::new();
+        let mut grid = CraftingGrid::new_2x2();
+
+        // 10 planks split across all 4 slots -> 2 per slot, 2 left on cursor, crafting_table output.
+        inv.set_cursor(Some(SlotStack {
+            kind: ItemKind::Block(BLOCK_OAK_PLANKS),
+            count: 10,
+        }));
+        let targets = [
+            ContainerSlot::CraftingInput(0),
+            ContainerSlot::CraftingInput(1),
+            ContainerSlot::CraftingInput(2),
+            ContainerSlot::CraftingInput(3),
+            // Duplicate target must be ignored.
+            ContainerSlot::CraftingInput(1),
+        ];
+        let res = grid.apply_drag_distribute(
+            DragDistributeMode::EvenSplit,
+            &targets,
+            &mut inv,
+            GameMode::Survival,
+            &items,
+            &recipes,
+        );
+        assert!(res.crafting_changed && res.inventory_changed);
+        for i in 0..4 {
+            assert_eq!(grid.slot(i).map(|s| s.count), Some(2));
+        }
+        assert_eq!(inv.cursor().map(|s| s.count), Some(2));
+        assert_eq!(
+            grid.output(),
+            Some(SlotStack {
+                kind: ItemKind::Block(BLOCK_CRAFTING_TABLE),
+                count: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn drag_distribute_single_each_conserves_items_and_skips_ineligible() {
+        let recipes = test_recipes();
+        let items = ItemRegistry::empty();
+        let mut inv = PlayerInventory::new();
+        let mut grid = CraftingGrid::new_2x2();
+
+        // Slot 0 has an incompatible block (stone); slot 1 is nearly full (63 planks).
+        inv.set_slot(
+            0,
+            Some(SlotStack {
+                kind: ItemKind::Block(BLOCK_STONE),
+                count: 12,
+            }),
+        );
+        inv.set_slot(
+            1,
+            Some(SlotStack {
+                kind: ItemKind::Block(BLOCK_OAK_PLANKS),
+                count: 63,
+            }),
+        );
+        inv.set_cursor(Some(SlotStack {
+            kind: ItemKind::Block(BLOCK_OAK_PLANKS),
+            count: 4,
+        }));
+
+        let targets = [
+            ContainerSlot::Inventory(0),
+            ContainerSlot::Inventory(1),
+            ContainerSlot::CraftingInput(0),
+            ContainerSlot::CraftingInput(1),
+        ];
+        let res = grid.apply_drag_distribute(
+            DragDistributeMode::SingleEach,
+            &targets,
+            &mut inv,
+            GameMode::Survival,
+            &items,
+            &recipes,
+        );
+        assert!(res.crafting_changed && res.inventory_changed);
+        // Stone slot untouched; slot 1 topped to 64; 2 crafting slots got 1 each; 1 left on cursor.
+        assert_eq!(inv.slot(0).map(|s| s.kind), Some(ItemKind::Block(BLOCK_STONE)));
+        assert_eq!(inv.slot(1).map(|s| s.count), Some(64));
+        assert_eq!(grid.slot(0).map(|s| s.count), Some(1));
+        assert_eq!(grid.slot(1).map(|s| s.count), Some(1));
+        assert_eq!(inv.cursor().map(|s| s.count), Some(1));
     }
 }

@@ -2,13 +2,15 @@ mod hud;
 mod icons;
 mod overlays;
 
+use std::collections::HashMap;
 use std::time::Instant;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window};
 use world::{
-    BlockRegistry, CraftingSnapshot, CreativeCatalogAction, GameMode, InventorySnapshot,
-    ItemRegistry, PlayerInventory, SlotClickAction, SlotDelta, SlotStack,
+    BlockRegistry, ContainerSlot, CraftingSnapshot, CreativeCatalogAction, DEFAULT_BLOCK_MAX_STACK,
+    DragDistributeMode, GameMode, InventorySnapshot, ItemKind, ItemRegistry, PlayerInventory,
+    SlotClickAction, SlotDelta, SlotStack,
 };
 
 use crate::telemetry::DebugMetrics;
@@ -42,7 +44,7 @@ pub enum CreativeTab {
 }
 
 /// Outbound authoritative requests produced by HUD/menu interactions for `App` to forward to server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiCommand {
     SetGameMode(GameMode),
     SelectHotbarSlot(u8),
@@ -57,6 +59,10 @@ pub enum UiCommand {
     CraftingClickOutput {
         action: SlotClickAction,
     },
+    DragDistribute {
+        mode: DragDistributeMode,
+        slots: Vec<ContainerSlot>,
+    },
     InventoryDrop {
         whole_stack: bool,
     },
@@ -66,6 +72,14 @@ pub enum UiCommand {
     InventoryClose,
     CreativeCatalog(CreativeCatalogAction),
     CreativeClearInventory,
+}
+
+/// Client-local preview state while dragging a held cursor stack across container slots.
+#[derive(Clone, Debug)]
+pub struct DragDistributeState {
+    pub mode: DragDistributeMode,
+    pub kind: ItemKind,
+    pub slots: Vec<ContainerSlot>,
 }
 
 pub struct ChatMessage {
@@ -84,6 +98,9 @@ pub struct UiState {
     pub inventory: PlayerInventory,
     /// Client-side mirror of the active 2x2 or 3x3 crafting grid and live output slot.
     pub crafting: CraftingSnapshot,
+    /// Cached per-kind max stack sizes used for accurate client-side drag-distribute previews.
+    pub max_stacks: HashMap<ItemKind, u8>,
+    pub drag_distribute: Option<DragDistributeState>,
     pub icons: UiIcons,
     pub active_item_name: String,
     pub mining_progress: f32,
@@ -109,6 +126,16 @@ pub struct UiState {
     pub quit_requested: bool,
 }
 
+impl UiState {
+    #[inline]
+    pub fn max_stack(&self, kind: ItemKind) -> u8 {
+        self.max_stacks
+            .get(&kind)
+            .copied()
+            .unwrap_or(DEFAULT_BLOCK_MAX_STACK)
+    }
+}
+
 struct EguiBackend {
     ctx: egui::Context,
     winit_state: egui_winit::State,
@@ -131,8 +158,10 @@ impl UiOverlay {
                 debug_open: false,
                 // Start in Creative so spawning at y=165 hovers safely until you double-tap Space or press M.
                 game_mode: GameMode::Creative,
-                inventory: PlayerInventory::with_starter_hotbar(),
+                inventory: PlayerInventory::new(),
                 crafting: CraftingSnapshot::empty_2x2(),
+                max_stacks: HashMap::new(),
+                drag_distribute: None,
                 icons: UiIcons::default(),
                 active_item_name: String::new(),
                 mining_progress: 0.0,
@@ -190,6 +219,13 @@ impl UiOverlay {
     pub fn init_catalog(&mut self, blocks: &BlockRegistry, items: &ItemRegistry) {
         if let Some(egui) = self.egui.as_ref() {
             self.state.icons = UiIcons::load(&egui.ctx, blocks, items);
+            self.state.max_stacks = self
+                .state
+                .icons
+                .catalog
+                .iter()
+                .map(|entry| (entry.kind, entry.kind.max_stack(items)))
+                .collect();
             self.refresh_active_item_name();
         }
     }
@@ -228,6 +264,7 @@ impl UiOverlay {
 
     pub fn open_crafting_table(&mut self, state: CraftingSnapshot, window: Option<&Window>) {
         self.state.crafting = state;
+        self.state.drag_distribute = None;
         self.state.active_screen = ActiveScreen::CraftingTable;
         self.set_cursor_locked(false, window);
     }
@@ -238,6 +275,7 @@ impl UiOverlay {
 
     pub fn on_crafting_closed(&mut self, window: Option<&Window>) {
         self.state.crafting = CraftingSnapshot::empty_2x2();
+        self.state.drag_distribute = None;
         if self.state.active_screen == ActiveScreen::CraftingTable {
             self.state.active_screen = ActiveScreen::None;
             self.set_cursor_locked(true, window);
@@ -246,6 +284,7 @@ impl UiOverlay {
 
     pub fn set_authoritative_game_mode(&mut self, mode: GameMode, window: Option<&Window>) {
         self.state.game_mode = mode;
+        self.state.drag_distribute = None;
         if mode == GameMode::Spectator
             && matches!(
                 self.state.active_screen,
@@ -275,6 +314,7 @@ impl UiOverlay {
 
     pub fn on_focus_lost(&mut self, window: Option<&Window>) {
         self.state.ctrl_held = false;
+        self.state.drag_distribute = None;
         self.set_cursor_locked(false, window);
     }
 
@@ -610,6 +650,7 @@ impl UiOverlay {
     }
 
     fn open_screen(&mut self, screen: ActiveScreen, window: &Window) {
+        self.state.drag_distribute = None;
         self.state.active_screen = screen;
         self.set_cursor_locked(false, Some(window));
     }
@@ -625,6 +666,7 @@ impl UiOverlay {
     }
 
     fn close_screen_and_lock(&mut self, window: &Window) {
+        self.state.drag_distribute = None;
         self.state.active_screen = ActiveScreen::None;
         self.set_cursor_locked(true, Some(window));
     }

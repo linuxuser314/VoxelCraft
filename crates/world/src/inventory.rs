@@ -9,8 +9,8 @@ pub const MAIN_INVENTORY_SLOTS: usize = 27;
 pub const INVENTORY_SLOTS: usize = HOTBAR_SLOTS + MAIN_INVENTORY_SLOTS;
 pub const DEFAULT_BLOCK_MAX_STACK: u8 = 64;
 
-/// Starter hotbar blocks provided for new test sessions so building works immediately.
-// WIP: Replace with empty survival start / world persistence once save files exist.
+/// Starter hotbar blocks retained as an optional preset for tests/dev helpers.
+// KEEP: New sessions start empty (`PlayerInventory::new()`) now that Creative catalog & crafting exist.
 pub const STARTER_HOTBAR_BLOCKS: [u8; HOTBAR_SLOTS] = [
     BLOCK_STONE,
     BLOCK_GRASS,
