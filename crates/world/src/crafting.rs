@@ -541,11 +541,13 @@ pub enum DragDistributeMode {
     SingleEach,
 }
 
-/// Identifies a writable slot across player inventory (`0..36`) and the active crafting grid (`0..4` or `0..9`).
+/// Identifies a writable slot across player inventory (`0..36`), crafting grids (`0..4`/`0..9`),
+/// and unified block/entity containers (`0..N`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ContainerSlot {
     Inventory(u8),
     CraftingInput(u8),
+    Container(u8),
 }
 
 /// Result of executing a click or drag-distribute against crafting/inventory slots.
@@ -942,6 +944,7 @@ impl CraftingGrid {
                 ContainerSlot::CraftingInput(idx) => {
                     self.slots[idx as usize].map_or(0, |s| s.count)
                 }
+                ContainerSlot::Container(_) => continue,
             };
             let space = max_stack.saturating_sub(current_count);
             let add = share.min(space).min(remaining);
@@ -963,6 +966,7 @@ impl CraftingGrid {
                     self.slots[idx as usize] = next_stack;
                     res.crafting_changed = true;
                 }
+                ContainerSlot::Container(_) => continue,
             }
             remaining -= add;
         }
@@ -1077,6 +1081,7 @@ pub fn preview_drag_distribute(
         let current_count = match target {
             ContainerSlot::Inventory(idx) => inventory.slot(idx as usize).map_or(0, |s| s.count),
             ContainerSlot::CraftingInput(idx) => crafting.slot(idx as usize).map_or(0, |s| s.count),
+            ContainerSlot::Container(_) => continue,
         };
         let space = max_stack.saturating_sub(current_count);
         let add = share.min(space).min(remaining);

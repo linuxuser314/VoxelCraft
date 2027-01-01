@@ -1,16 +1,17 @@
 use glam::Vec3;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockInteraction, BlockRegistry, ChunkData,
-    ChunkPos, ContainerSlot, CraftingGrid, CraftingMode, CraftingSnapshot, CreativeCatalogAction,
+    ChunkPos, ContainerAction, ContainerData, ContainerKind, ContainerSlot, ContainerSnapshot,
+    CraftingGrid, CraftingMode, CraftingSnapshot, CreativeCatalogAction,
     DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DragDistributeMode, DropKind, DropPool,
     DropSnapshot, DropTable, DropUpdate, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter,
     InventorySnapshot, ItemKind, ItemRegistry, PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry,
-    SlotClickAction, SlotDelta, SlotStack, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World,
-    dedup_slot_deltas, is_block_solid,
+    SlotClickAction, SlotDelta, SlotStack, SmeltingTable, SpawnOutcome, VoxelSample,
+    WORLD_HEIGHT_CHUNKS, World, dedup_slot_deltas, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -63,6 +64,14 @@ pub enum ClientToServer {
     CraftingClickOutput {
         action: SlotClickAction,
     },
+    ContainerClick {
+        slot: u8,
+        action: SlotClickAction,
+    },
+    // KEEP: Non-slot container action channel for future Villager trades / enchanting picks.
+    ContainerAction {
+        action: ContainerAction,
+    },
     DragDistribute {
         mode: DragDistributeMode,
         slots: Vec<ContainerSlot>,
@@ -103,6 +112,9 @@ pub enum ServerToClient {
     CraftingOpened(CraftingSnapshot),
     CraftingUpdated(CraftingSnapshot),
     CraftingClosed,
+    ContainerOpened(ContainerSnapshot),
+    ContainerUpdated(ContainerSnapshot),
+    ContainerClosed,
 }
 
 pub struct ServerHandle {
@@ -137,16 +149,36 @@ pub fn spawn_local_server(seed: u32) -> ServerHandle {
     }
 }
 
+enum OpenContainer {
+    /// Backed by `ServerState::containers[&pos]` (Chest, Furnace, BrewingStand).
+    Persistent { pos: [i32; 3] },
+    /// Ephemeral session container (EnchantingTable, Anvil); returns items on close.
+    Transient { pos: [i32; 3], data: ContainerData },
+}
+
+impl OpenContainer {
+    #[inline]
+    fn pos(&self) -> [i32; 3] {
+        match *self {
+            Self::Persistent { pos } | Self::Transient { pos, .. } => pos,
+        }
+    }
+}
+
 struct ServerState {
     registry: BlockRegistry,
     items: ItemRegistry,
     recipes: RecipeRegistry,
+    smelting: SmeltingTable,
     drop_table: DropTable,
     world: World,
     drops: DropPool,
     inventory: PlayerInventory,
     crafting: CraftingGrid,
     crafting_mode: CraftingMode,
+    // KEEP: Retained in memory across chunk unloads until disk chunk serialization is added.
+    containers: FxHashMap<[i32; 3], ContainerData>,
+    open_container: Option<OpenContainer>,
     player_chunk: Option<(i32, i32)>,
     player_pos: Option<Vec3>,
     player_forward: Vec3,
@@ -292,6 +324,26 @@ impl ServerState {
         }
     }
 
+    /// Ticks persistent block containers (e.g. furnaces) at fixed 20 TPS even while closed.
+    fn tick_containers(&mut self, tx: &Sender<ServerToClient>) {
+        if self.containers.is_empty() {
+            return;
+        }
+        let open_pos = match &self.open_container {
+            Some(OpenContainer::Persistent { pos }) => Some(*pos),
+            _ => None,
+        };
+        let mut open_snapshot = None;
+        for (&pos, container) in &mut self.containers {
+            if container.tick_one(&self.smelting, &self.items) && open_pos == Some(pos) {
+                open_snapshot = Some(container.snapshot(pos));
+            }
+        }
+        if let Some(snap) = open_snapshot {
+            let _ = tx.send(ServerToClient::ContainerUpdated(snap));
+        }
+    }
+
     /// Applies a single `ClientToServer` message; returns `false` on shutdown.
     fn handle_message(&mut self, msg: ClientToServer, tx: &Sender<ServerToClient>) -> bool {
         match msg {
@@ -349,6 +401,14 @@ impl ServerState {
                 self.handle_crafting_click_output(action, tx);
                 true
             }
+            ClientToServer::ContainerClick { slot, action } => {
+                self.handle_container_click(slot, action, tx);
+                true
+            }
+            ClientToServer::ContainerAction { action } => {
+                self.handle_container_action(action, tx);
+                true
+            }
             ClientToServer::DragDistribute { mode, slots } => {
                 self.handle_drag_distribute(mode, &slots, tx);
                 true
@@ -382,12 +442,16 @@ impl ServerState {
             return;
         }
         self.player_game_mode = game_mode;
-        // Return held cursor & crafting grid items cleanly when entering Spectator mode.
+        // Return held cursor, crafting grid, and transient container items when entering Spectator.
         if game_mode == GameMode::Spectator {
             let was_table = matches!(self.crafting_mode, CraftingMode::Table3x3 { .. });
+            let was_container = self.open_container.is_some();
             self.handle_inventory_close(tx);
             if was_table {
                 let _ = tx.send(ServerToClient::CraftingClosed);
+            }
+            if was_container {
+                let _ = tx.send(ServerToClient::ContainerClosed);
             }
         }
         let _ = tx.send(ServerToClient::GameModeChanged(game_mode));
@@ -417,16 +481,35 @@ impl ServerState {
             });
             self.drops.wake_near_block(wx, wy, wz);
 
+            let center = Vec3::new(wx as f32 + 0.5, wy as f32 + 0.5, wz as f32 + 0.5);
+
             // Close any open crafting table anchored to the broken block.
             if self.crafting_mode == (CraftingMode::Table3x3 { pos }) {
                 self.handle_inventory_close(tx);
                 let _ = tx.send(ServerToClient::CraftingClosed);
             }
 
-            // Spawn physical drops & XP only in Survival (Creative breaks silently).
+            // Close any open container anchored to the broken block.
+            if self.open_container.as_ref().is_some_and(|c| c.pos() == pos) {
+                self.handle_inventory_close(tx);
+                let _ = tx.send(ServerToClient::ContainerClosed);
+            }
+
+            // Always spill stored persistent container contents so players never silently lose items.
+            if let Some(mut container) = self.containers.remove(&pos) {
+                let (stacks, stored_xp) = container.drain_all();
+                for stack in stacks {
+                    self.spawn_drop_pop(stack.kind.to_drop_kind(), center, stack.count as u16, tx);
+                }
+                if game_mode == GameMode::Survival && stored_xp > 0 {
+                    let xp_orb = stored_xp.min(u16::MAX as u32) as u16;
+                    self.spawn_drop_pop(DropKind::Xp, center, xp_orb, tx);
+                }
+            }
+
+            // Spawn block drops & ore XP only in Survival (Creative breaks silently).
             if game_mode == GameMode::Survival {
                 let drop = self.drop_table.get(existing);
-                let center = Vec3::new(wx as f32 + 0.5, wy as f32 + 0.5, wz as f32 + 0.5);
                 if let Some(kind) = drop.kind {
                     if drop.count > 0 {
                         self.spawn_drop_pop(kind, center, drop.count, tx);
@@ -527,9 +610,11 @@ impl ServerState {
         let VoxelSample::Loaded(block_id) = self.world.sample_block(wx, wy, wz) else {
             return;
         };
-        match self.registry.get(block_id).interact {
+        let interact = self.registry.get(block_id).interact;
+        match interact {
             BlockInteraction::None => {}
             BlockInteraction::CraftingTable => {
+                self.close_open_container_only(tx);
                 // Return any stale items from a previous crafting session before opening 3x3.
                 self.return_crafting_grid_to_inventory(tx);
                 self.crafting_mode = CraftingMode::Table3x3 { pos };
@@ -538,12 +623,60 @@ impl ServerState {
                     self.crafting.snapshot(self.crafting_mode),
                 ));
             }
-            // WIP: Utility blocks currently act as inert placeholders until their UIs exist.
-            BlockInteraction::Chest
-            | BlockInteraction::Furnace
-            | BlockInteraction::EnchantingTable
-            | BlockInteraction::Anvil
-            | BlockInteraction::BrewingStand => {}
+            _ => {
+                if let Some(kind) = ContainerKind::from_interaction(interact) {
+                    self.open_block_container(pos, kind, tx);
+                }
+            }
+        }
+    }
+
+    fn open_block_container(
+        &mut self,
+        pos: [i32; 3],
+        kind: ContainerKind,
+        tx: &Sender<ServerToClient>,
+    ) {
+        self.return_crafting_grid_to_inventory(tx);
+        self.crafting_mode = CraftingMode::Inventory2x2;
+        self.crafting.reset_to_2x2();
+        self.close_open_container_only(tx);
+
+        let snapshot = if kind.is_persistent() {
+            let entry = self
+                .containers
+                .entry(pos)
+                .or_insert_with(|| ContainerData::new(kind));
+            if entry.kind != kind {
+                *entry = ContainerData::new(kind);
+            }
+            let snap = entry.snapshot(pos);
+            self.open_container = Some(OpenContainer::Persistent { pos });
+            snap
+        } else {
+            let data = ContainerData::new(kind);
+            let snap = data.snapshot(pos);
+            self.open_container = Some(OpenContainer::Transient { pos, data });
+            snap
+        };
+
+        let _ = tx.send(ServerToClient::ContainerOpened(snapshot));
+    }
+
+    /// Closes any currently open container without touching cursor/crafting state.
+    fn close_open_container_only(&mut self, tx: &Sender<ServerToClient>) {
+        let Some(open) = self.open_container.take() else {
+            return;
+        };
+        if let OpenContainer::Transient { mut data, .. } = open {
+            let (overflow, deltas, _) =
+                data.clear_into_inventory(&mut self.inventory, &self.items);
+            for (kind, count) in overflow {
+                self.spawn_player_throw(kind, count, tx);
+            }
+            if !deltas.is_empty() {
+                self.send_inventory_delta(deltas, None, tx);
+            }
         }
     }
 
@@ -553,11 +686,101 @@ impl ServerState {
         action: SlotClickAction,
         tx: &Sender<ServerToClient>,
     ) {
+        // WHY: When a container is open, Shift+Click on a player slot quick-moves into the
+        // container first before falling back to hotbar <-> main inventory swapping.
+        if action == SlotClickAction::ShiftLeft && self.open_container.is_some() {
+            let mut moved = false;
+            let mut snapshot = None;
+            let mut inv_changed = false;
+            let mut inv_deltas = Vec::new();
+
+            if let Some(open) = self.open_container.as_mut() {
+                let pos = open.pos();
+                let container = match open {
+                    OpenContainer::Persistent { pos } => self.containers.get_mut(pos),
+                    OpenContainer::Transient { data, .. } => Some(data),
+                };
+                if let Some(container) = container {
+                    let (did_move, res) = container.quick_insert_from_player(
+                        slot,
+                        &mut self.inventory,
+                        self.player_game_mode,
+                        &self.items,
+                        &self.smelting,
+                    );
+                    moved = did_move;
+                    inv_changed = res.inventory_changed;
+                    inv_deltas = res.inventory_deltas;
+                    if res.container_changed {
+                        snapshot = Some(container.snapshot(pos));
+                    }
+                }
+            }
+
+            if moved {
+                if inv_changed {
+                    self.send_inventory_delta(inv_deltas, None, tx);
+                }
+                if let Some(snap) = snapshot {
+                    let _ = tx.send(ServerToClient::ContainerUpdated(snap));
+                }
+                return;
+            }
+        }
+
         let (changed, deltas) =
             self.inventory
                 .click_slot(slot, action, self.player_game_mode, &self.items);
         if changed {
             self.send_inventory_delta(deltas, None, tx);
+        }
+    }
+
+    fn handle_container_click(
+        &mut self,
+        slot: u8,
+        action: SlotClickAction,
+        tx: &Sender<ServerToClient>,
+    ) {
+        let mut snapshot = None;
+        let mut inv_changed = false;
+        let mut inv_deltas = Vec::new();
+
+        if let Some(open) = self.open_container.as_mut() {
+            let pos = open.pos();
+            let container = match open {
+                OpenContainer::Persistent { pos } => self.containers.get_mut(pos),
+                OpenContainer::Transient { data, .. } => Some(data),
+            };
+            if let Some(container) = container {
+                let res = container.click_slot(
+                    slot,
+                    action,
+                    &mut self.inventory,
+                    self.player_game_mode,
+                    &self.items,
+                    &self.smelting,
+                );
+                inv_changed = res.inventory_changed;
+                inv_deltas = res.inventory_deltas;
+                if res.container_changed {
+                    snapshot = Some(container.snapshot(pos));
+                }
+            }
+        }
+
+        if inv_changed {
+            self.send_inventory_delta(inv_deltas, None, tx);
+        }
+        if let Some(snap) = snapshot {
+            let _ = tx.send(ServerToClient::ContainerUpdated(snap));
+        }
+    }
+
+    fn handle_container_action(&mut self, action: ContainerAction, _tx: &Sender<ServerToClient>) {
+        // WIP: Dispatches future non-slot container controls (Villager trade selection, enchanting).
+        match action {
+            ContainerAction::Noop => {}
         }
     }
 
@@ -613,6 +836,43 @@ impl ServerState {
         slots: &[ContainerSlot],
         tx: &Sender<ServerToClient>,
     ) {
+        if self.open_container.is_some() {
+            let mut snapshot = None;
+            let mut inv_changed = false;
+            let mut inv_deltas = Vec::new();
+
+            if let Some(open) = self.open_container.as_mut() {
+                let pos = open.pos();
+                let container = match open {
+                    OpenContainer::Persistent { pos } => self.containers.get_mut(pos),
+                    OpenContainer::Transient { data, .. } => Some(data),
+                };
+                if let Some(container) = container {
+                    let res = container.apply_drag_distribute(
+                        mode,
+                        slots,
+                        &mut self.inventory,
+                        self.player_game_mode,
+                        &self.items,
+                        &self.smelting,
+                    );
+                    inv_changed = res.inventory_changed;
+                    inv_deltas = res.inventory_deltas;
+                    if res.container_changed {
+                        snapshot = Some(container.snapshot(pos));
+                    }
+                }
+            }
+
+            if inv_changed {
+                self.send_inventory_delta(inv_deltas, None, tx);
+            }
+            if let Some(snap) = snapshot {
+                let _ = tx.send(ServerToClient::ContainerUpdated(snap));
+            }
+            return;
+        }
+
         let res = self.crafting.apply_drag_distribute(
             mode,
             slots,
@@ -676,10 +936,23 @@ impl ServerState {
         self.crafting_mode = CraftingMode::Inventory2x2;
         self.crafting.reset_to_2x2();
 
+        let mut transient_overflow = Vec::new();
+        if let Some(open) = self.open_container.take() {
+            if let OpenContainer::Transient { mut data, .. } = open {
+                let (ovf, cont_deltas, _) =
+                    data.clear_into_inventory(&mut self.inventory, &self.items);
+                transient_overflow = ovf;
+                deltas.extend(cont_deltas);
+            }
+        }
+
         if let Some((kind, count)) = cursor_overflow {
             self.spawn_player_throw(kind, count, tx);
         }
         for (kind, count) in grid_overflow {
+            self.spawn_player_throw(kind, count, tx);
+        }
+        for (kind, count) in transient_overflow {
             self.spawn_player_throw(kind, count, tx);
         }
 
@@ -726,12 +999,14 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
     let registry = BlockRegistry::load_from_file(BLOCKS_JSON_PATH);
     let items = ItemRegistry::load_from_file(ITEMS_JSON_PATH);
     let recipes = RecipeRegistry::load_from_file(RECIPES_JSON_PATH, &registry, &items);
+    let smelting = SmeltingTable::build_default(&registry, &items);
     let drop_table = DropTable::build(&registry, &items);
 
     let mut state = ServerState {
         registry,
         items,
         recipes,
+        smelting,
         drop_table,
         world: World::new(),
         drops: DropPool::new(),
@@ -739,6 +1014,8 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         inventory: PlayerInventory::new(),
         crafting: CraftingGrid::new_2x2(),
         crafting_mode: CraftingMode::Inventory2x2,
+        containers: FxHashMap::default(),
+        open_container: None,
         player_chunk: None,
         player_pos: None,
         player_forward: Vec3::NEG_Z,
@@ -790,11 +1067,12 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
             break;
         }
 
-        // Fixed 20 TPS entity simulation (capped to prevent spiral-of-death after heavy worldgen)
+        // Fixed 20 TPS entity & block-entity simulation (capped to prevent spiral-of-death after heavy worldgen)
         let now = Instant::now();
         let mut catchup = 0;
         while now >= next_tick && catchup < MAX_CATCHUP_TICKS {
             state.tick_drops(SERVER_TICK_DT, &tx);
+            state.tick_containers(&tx);
             next_tick += SERVER_TICK_DURATION;
             catchup += 1;
         }

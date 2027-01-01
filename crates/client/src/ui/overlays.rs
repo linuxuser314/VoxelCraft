@@ -5,7 +5,7 @@ use egui::{
 use std::time::{Duration, Instant};
 use world::{
     CHUNK_SIZE, ContainerSlot, CreativeCatalogAction, DragDistributeMode, GameMode, ItemKind,
-    SlotClickAction, SlotStack, preview_drag_distribute,
+    SlotClickAction, SlotStack, preview_container_drag_distribute, preview_drag_distribute,
 };
 
 use super::hud::draw_slot_stack;
@@ -297,21 +297,21 @@ pub fn draw_chat_overlay(ctx: &egui::Context, state: &mut UiState) {
     }
 }
 
-struct DragFrameContext {
-    pointer_pos: Option<Pos2>,
-    primary_pressed: bool,
-    secondary_pressed: bool,
-    primary_down: bool,
-    secondary_down: bool,
-    shift_down: bool,
+pub(super) struct DragFrameContext {
+    pub pointer_pos: Option<Pos2>,
+    pub primary_pressed: bool,
+    pub secondary_pressed: bool,
+    pub primary_down: bool,
+    pub secondary_down: bool,
+    pub shift_down: bool,
     /// Suppresses normal slot clicks & outside-panel drops while dragging or on the drag-release frame.
-    suppress_clicks: bool,
-    preview_slots: Vec<(ContainerSlot, SlotStack)>,
-    preview_cursor_count: Option<u8>,
+    pub suppress_clicks: bool,
+    pub preview_slots: Vec<(ContainerSlot, SlotStack)>,
+    pub preview_cursor_count: Option<u8>,
 }
 
 impl DragFrameContext {
-    fn preview_for(&self, target: ContainerSlot) -> Option<SlotStack> {
+    pub(super) fn preview_for(&self, target: ContainerSlot) -> Option<SlotStack> {
         self.preview_slots
             .iter()
             .find(|(slot, _)| *slot == target)
@@ -319,7 +319,36 @@ impl DragFrameContext {
     }
 }
 
-fn begin_drag_frame(
+fn compute_drag_preview(
+    state: &UiState,
+    drag: &DragDistributeState,
+    cur: SlotStack,
+    max_stack: u8,
+) -> (u8, Vec<(ContainerSlot, SlotStack)>) {
+    if state.active_screen == ActiveScreen::Container {
+        if let Some(container) = state.container.as_ref() {
+            return preview_container_drag_distribute(
+                drag.mode,
+                cur,
+                &drag.slots,
+                &state.inventory,
+                container,
+                &state.smelting,
+                max_stack,
+            );
+        }
+    }
+    preview_drag_distribute(
+        drag.mode,
+        cur,
+        &drag.slots,
+        &state.inventory,
+        &state.crafting,
+        max_stack,
+    )
+}
+
+pub(super) fn begin_drag_frame(
     ctx: &egui::Context,
     state: &mut UiState,
     shift_down: bool,
@@ -366,14 +395,7 @@ fn begin_drag_frame(
                 } else {
                     let max_stack = state.max_stack(cur.kind);
                     if let Some(drag) = state.drag_distribute.as_ref() {
-                        let (rem, preview) = preview_drag_distribute(
-                            drag.mode,
-                            cur,
-                            &drag.slots,
-                            &state.inventory,
-                            &state.crafting,
-                            max_stack,
-                        );
+                        let (rem, preview) = compute_drag_preview(state, drag, cur, max_stack);
                         preview_slots = preview;
                         preview_cursor_count = Some(rem);
                     }
@@ -395,7 +417,7 @@ fn begin_drag_frame(
     }
 }
 
-fn update_drag_for_slot(
+pub(super) fn update_drag_for_slot(
     state: &mut UiState,
     drag_ctx: &mut DragFrameContext,
     target: ContainerSlot,
@@ -410,6 +432,15 @@ fn update_drag_for_slot(
     let Some(cur) = state.inventory.cursor() else {
         return;
     };
+    if let ContainerSlot::Container(idx) = target {
+        let allowed = state
+            .container
+            .as_ref()
+            .is_some_and(|c| c.kind.can_accept_in_slot(idx as usize, cur.kind, &state.smelting));
+        if !allowed {
+            return;
+        }
+    }
     let max_stack = state.max_stack(cur.kind);
     let eligible = match current_stack {
         None => true,
@@ -449,14 +480,7 @@ fn update_drag_for_slot(
 
     if updated_preview {
         if let Some(drag) = state.drag_distribute.as_ref() {
-            let (rem, preview) = preview_drag_distribute(
-                drag.mode,
-                cur,
-                &drag.slots,
-                &state.inventory,
-                &state.crafting,
-                max_stack,
-            );
+            let (rem, preview) = compute_drag_preview(state, drag, cur, max_stack);
             drag_ctx.preview_slots = preview;
             drag_ctx.preview_cursor_count = Some(rem);
         }
@@ -985,7 +1009,7 @@ fn handle_crafting_output_slot(
     }
 }
 
-fn finish_container_overlay(
+pub(super) fn finish_container_overlay(
     ctx: &egui::Context,
     state: &mut UiState,
     panel_rect: Rect,
@@ -1225,7 +1249,7 @@ fn draw_creative_catalog_pane(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_player_storage_and_hotbar(
+pub(super) fn draw_player_storage_and_hotbar(
     ui: &mut egui::Ui,
     state: &mut UiState,
     slot_px: f32,
@@ -1395,7 +1419,7 @@ fn draw_slot_frame(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_slot_contents(
+pub(super) fn paint_slot_contents(
     p: &egui::Painter,
     rect: Rect,
     tag: Option<&str>,
@@ -1466,7 +1490,7 @@ fn paint_slot_bevel(p: &egui::Painter, rect: Rect, hovered: bool, active: bool) 
     }
 }
 
-fn pressed_hotbar_key(ctx: &egui::Context) -> Option<u8> {
+pub(super) fn pressed_hotbar_key(ctx: &egui::Context) -> Option<u8> {
     const KEYS: [Key; 9] = [
         Key::Num1,
         Key::Num2,
@@ -1572,7 +1596,7 @@ pub fn draw_pause_overlay(ctx: &egui::Context, state: &mut UiState) -> OverlayAc
     actions
 }
 
-fn draw_modal_backdrop(ctx: &egui::Context, id: &str, alpha: u8) {
+pub(super) fn draw_modal_backdrop(ctx: &egui::Context, id: &str, alpha: u8) {
     let screen = ctx.screen_rect();
     let painter = ctx.layer_painter(LayerId::new(Order::Middle, Id::new(id)));
     painter.rect_filled(

@@ -87,6 +87,9 @@ impl App {
                 UiCommand::CraftingClickOutput { action } => {
                     ClientToServer::CraftingClickOutput { action }
                 }
+                UiCommand::ContainerClick { slot, action } => {
+                    ClientToServer::ContainerClick { slot, action }
+                }
                 UiCommand::DragDistribute { mode, slots } => {
                     ClientToServer::DragDistribute { mode, slots }
                 }
@@ -216,6 +219,18 @@ impl App {
                 }
                 Ok(ServerToClient::CraftingClosed) => {
                     self.ui.on_crafting_closed(self.window.as_deref());
+                }
+                Ok(ServerToClient::ContainerOpened(state)) => {
+                    // WHY: Release held movement/mouse keys when server opens a modal container.
+                    self.player.clear_keys();
+                    self.interactor.clear_inputs();
+                    self.ui.open_container(state, self.window.as_deref());
+                }
+                Ok(ServerToClient::ContainerUpdated(state)) => {
+                    self.ui.apply_container_state(state);
+                }
+                Ok(ServerToClient::ContainerClosed) => {
+                    self.ui.on_container_closed(self.window.as_deref());
                 }
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }

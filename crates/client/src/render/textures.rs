@@ -2,7 +2,8 @@ use image::imageops;
 use std::path::Path;
 
 pub const TILE_SIZE: u32 = 16;
-pub const TEXTURE_DIR: &str = "assets/block-textures";
+// WHY: Matches `assetgen`'s output layout under `assets/textures/{blocks,items}/`.
+pub const TEXTURE_DIR: &str = "assets/textures/blocks";
 pub const ITEM_TEXTURE_DIR: &str = "assets/textures/items";
 
 pub struct BlockTextures {
@@ -11,7 +12,7 @@ pub struct BlockTextures {
 }
 
 impl BlockTextures {
-    /// Loads 16x16 PNG block textures listed by `BlockRegistry` from `assets/block-textures/`
+    /// Loads 16x16 PNG block textures listed by `BlockRegistry` from `assets/textures/blocks/`
     /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
     pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
         let (view, sampler) = load_texture_array(
