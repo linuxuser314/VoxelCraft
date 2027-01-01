@@ -46,6 +46,10 @@ Wrap your ENTIRE response payload inside ONE single outer 4-backtick code block
    === END_COMMIT ===
 
 EOF
+
+    echo "=== PROJECT_TREE ===" >> "$OUT_FILE"
+    gather_all_files >> "$OUT_FILE"
+    printf "\n" >> "$OUT_FILE"
 }
 
 gather_all_files() {

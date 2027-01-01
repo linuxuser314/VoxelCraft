@@ -1427,4 +1427,54 @@ mod tests {
         assert_eq!(grid.slot(1).map(|s| s.count), Some(1));
         assert_eq!(inv.cursor().map(|s| s.count), Some(1));
     }
+
+    #[test]
+    fn assets_recipes_json_loads_and_matches_core_progression() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let blocks = BlockRegistry::load_from_file(root.join(crate::BLOCKS_JSON_PATH));
+        let items = ItemRegistry::load_from_file(root.join(crate::ITEMS_JSON_PATH));
+        let recipes =
+            RecipeRegistry::load_from_file(root.join(RECIPES_JSON_PATH), &blocks, &items);
+
+        let stick = ItemKind::Item(items.id_by_name("stick").unwrap());
+        let iron_ingot = ItemKind::Item(items.id_by_name("iron_ingot").unwrap());
+        let iron_pickaxe = ItemKind::Item(items.id_by_name("iron_pickaxe").unwrap());
+        let iron_helmet = ItemKind::Item(items.id_by_name("iron_helmet").unwrap());
+        let cobble = ItemKind::Block(blocks.id_by_name("cobblestone").unwrap());
+        let furnace = ItemKind::Block(blocks.id_by_name("furnace").unwrap());
+        let s = |kind| Some(SlotStack { kind, count: 1 });
+
+        // 3x3 iron pickaxe
+        let pick_grid = [
+            s(iron_ingot), s(iron_ingot), s(iron_ingot),
+            None,          s(stick),      None,
+            None,          s(stick),      None,
+        ];
+        assert_eq!(
+            recipes.match_grid(3, 3, &pick_grid).map(|r| r.output.kind),
+            Some(iron_pickaxe)
+        );
+
+        // 3x2 iron helmet inside 3x3
+        let helmet_grid = [
+            s(iron_ingot), s(iron_ingot), s(iron_ingot),
+            s(iron_ingot), None,          s(iron_ingot),
+            None,          None,          None,
+        ];
+        assert_eq!(
+            recipes.match_grid(3, 3, &helmet_grid).map(|r| r.output.kind),
+            Some(iron_helmet)
+        );
+
+        // 3x3 cobblestone ring -> furnace
+        let furnace_grid = [
+            s(cobble), s(cobble), s(cobble),
+            s(cobble), None,      s(cobble),
+            s(cobble), s(cobble), s(cobble),
+        ];
+        assert_eq!(
+            recipes.match_grid(3, 3, &furnace_grid).map(|r| r.output.kind),
+            Some(furnace)
+        );
+    }
 }

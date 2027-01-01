@@ -9,7 +9,14 @@
     "logs": [
       "block:oak_log",
       "block:birch_log",
-      "block:spruce_log"
+      "block:spruce_log",
+      "block:stripped_oak_log",
+      "block:stripped_birch_log",
+      "block:stripped_spruce_log"
+    ],
+    "stone_tool_materials": [
+      "block:cobblestone",
+      "block:deepslate"
     ]
   },
   "recipes": [
@@ -136,6 +143,948 @@
         "X": "item:diamond"
       },
       "result": { "item": "block:obsidian", "count": 4 }
+    },
+
+    {
+      "id": "oak_planks_from_stripped",
+      "type": "shapeless",
+      "ingredients": ["block:stripped_oak_log"],
+      "result": { "item": "block:oak_planks", "count": 4 }
+    },
+    {
+      "id": "birch_planks_from_stripped",
+      "type": "shapeless",
+      "ingredients": ["block:stripped_birch_log"],
+      "result": { "item": "block:birch_planks", "count": 4 }
+    },
+    {
+      "id": "spruce_planks_from_stripped",
+      "type": "shapeless",
+      "ingredients": ["block:stripped_spruce_log"],
+      "result": { "item": "block:spruce_planks", "count": 4 }
+    },
+    {
+      "id": "stick",
+      "type": "shaped",
+      "pattern": [
+        "P",
+        "P"
+      ],
+      "key": {
+        "P": "#planks"
+      },
+      "result": { "item": "item:stick", "count": 4 }
+    },
+
+    {
+      "id": "chest",
+      "type": "shaped",
+      "pattern": [
+        "PPP",
+        "P P",
+        "PPP"
+      ],
+      "key": {
+        "P": "#planks"
+      },
+      "result": { "item": "block:chest", "count": 1 }
+    },
+    {
+      "id": "furnace",
+      "type": "shaped",
+      "pattern": [
+        "CCC",
+        "C C",
+        "CCC"
+      ],
+      "key": {
+        "C": "#stone_tool_materials"
+      },
+      "result": { "item": "block:furnace", "count": 1 }
+    },
+    {
+      "id": "blast_furnace",
+      "type": "shaped",
+      "pattern": [
+        "III",
+        "IFI",
+        "SSS"
+      ],
+      "key": {
+        "I": "item:iron_ingot",
+        "F": "block:furnace",
+        "S": "block:smooth_stone"
+      },
+      "result": { "item": "block:blast_furnace", "count": 1 }
+    },
+    {
+      "id": "smoker",
+      "type": "shaped",
+      "pattern": [
+        " L ",
+        "LFL",
+        " L "
+      ],
+      "key": {
+        "L": "#logs",
+        "F": "block:furnace"
+      },
+      "result": { "item": "block:smoker", "count": 1 }
+    },
+    {
+      "id": "enchanting_table",
+      "type": "shaped",
+      "pattern": [
+        " B ",
+        "DOD",
+        "OOO"
+      ],
+      "key": {
+        "B": "item:book",
+        "D": "item:diamond",
+        "O": "block:obsidian"
+      },
+      "result": { "item": "block:enchanting_table", "count": 1 }
+    },
+    {
+      "id": "anvil",
+      "type": "shaped",
+      "pattern": [
+        "BBB",
+        " I ",
+        "III"
+      ],
+      "key": {
+        "B": "block:iron_block",
+        "I": "item:iron_ingot"
+      },
+      "result": { "item": "block:anvil", "count": 1 }
+    },
+    {
+      "id": "brewing_stand",
+      "type": "shaped",
+      "pattern": [
+        " B ",
+        "CCC"
+      ],
+      "key": {
+        "B": "item:blaze_rod",
+        "C": "#stone_tool_materials"
+      },
+      "result": { "item": "block:brewing_stand", "count": 1 }
+    },
+    {
+      "id": "bookshelf",
+      "type": "shaped",
+      "pattern": [
+        "PPP",
+        "BBB",
+        "PPP"
+      ],
+      "key": {
+        "P": "#planks",
+        "B": "item:book"
+      },
+      "result": { "item": "block:bookshelf", "count": 1 }
+    },
+    {
+      "id": "cartography_table",
+      "type": "shaped",
+      "pattern": [
+        "XX",
+        "PP",
+        "PP"
+      ],
+      "key": {
+        "X": "item:paper",
+        "P": "#planks"
+      },
+      "result": { "item": "block:cartography_table", "count": 1 }
+    },
+    {
+      "id": "fletching_table",
+      "type": "shaped",
+      "pattern": [
+        "FF",
+        "PP",
+        "PP"
+      ],
+      "key": {
+        "F": "item:flint",
+        "P": "#planks"
+      },
+      "result": { "item": "block:fletching_table", "count": 1 }
+    },
+    {
+      "id": "smithing_table",
+      "type": "shaped",
+      "pattern": [
+        "II",
+        "PP",
+        "PP"
+      ],
+      "key": {
+        "I": "item:iron_ingot",
+        "P": "#planks"
+      },
+      "result": { "item": "block:smithing_table", "count": 1 }
+    },
+    {
+      "id": "loom",
+      "type": "shaped",
+      "pattern": [
+        "SS",
+        "PP"
+      ],
+      "key": {
+        "S": "item:string",
+        "P": "#planks"
+      },
+      "result": { "item": "block:loom", "count": 1 }
+    },
+    {
+      "id": "stonecutter",
+      "type": "shaped",
+      "pattern": [
+        " I ",
+        "SSS"
+      ],
+      "key": {
+        "I": "item:iron_ingot",
+        "S": "block:stone"
+      },
+      "result": { "item": "block:stonecutter", "count": 1 }
+    },
+    {
+      "id": "grindstone",
+      "type": "shaped",
+      "pattern": [
+        "TST",
+        "P P"
+      ],
+      "key": {
+        "T": "item:stick",
+        "S": "block:smooth_stone",
+        "P": "#planks"
+      },
+      "result": { "item": "block:grindstone", "count": 1 }
+    },
+    {
+      "id": "lectern",
+      "type": "shaped",
+      "pattern": [
+        "PPP",
+        " B ",
+        " P "
+      ],
+      "key": {
+        "P": "#planks",
+        "B": "block:bookshelf"
+      },
+      "result": { "item": "block:lectern", "count": 1 }
+    },
+    {
+      "id": "barrel",
+      "type": "shaped",
+      "pattern": [
+        "PSP",
+        "P P",
+        "PSP"
+      ],
+      "key": {
+        "P": "#planks",
+        "S": "item:stick"
+      },
+      "result": { "item": "block:barrel", "count": 1 }
+    },
+    {
+      "id": "composter",
+      "type": "shaped",
+      "pattern": [
+        "P P",
+        "P P",
+        "PPP"
+      ],
+      "key": {
+        "P": "#planks"
+      },
+      "result": { "item": "block:composter", "count": 1 }
+    },
+    {
+      "id": "cauldron",
+      "type": "shaped",
+      "pattern": [
+        "I I",
+        "I I",
+        "III"
+      ],
+      "key": {
+        "I": "item:iron_ingot"
+      },
+      "result": { "item": "block:cauldron", "count": 1 }
+    },
+
+    {
+      "id": "brick_block",
+      "type": "shaped",
+      "pattern": [
+        "BB",
+        "BB"
+      ],
+      "key": {
+        "B": "item:brick"
+      },
+      "result": { "item": "block:brick", "count": 1 }
+    },
+    {
+      "id": "hay_block",
+      "type": "shaped",
+      "pattern": [
+        "WWW",
+        "WWW",
+        "WWW"
+      ],
+      "key": {
+        "W": "item:wheat"
+      },
+      "result": { "item": "block:hay_block", "count": 1 }
+    },
+    {
+      "id": "wheat_from_hay_block",
+      "type": "shapeless",
+      "ingredients": ["block:hay_block"],
+      "result": { "item": "item:wheat", "count": 9 }
+    },
+
+    {
+      "id": "coal_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:coal" },
+      "result": { "item": "block:coal_block", "count": 1 }
+    },
+    {
+      "id": "coal_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:coal_block"],
+      "result": { "item": "item:coal", "count": 9 }
+    },
+    {
+      "id": "iron_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:iron_ingot" },
+      "result": { "item": "block:iron_block", "count": 1 }
+    },
+    {
+      "id": "iron_ingot_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:iron_block"],
+      "result": { "item": "item:iron_ingot", "count": 9 }
+    },
+    {
+      "id": "raw_iron_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:raw_iron" },
+      "result": { "item": "block:raw_iron_block", "count": 1 }
+    },
+    {
+      "id": "raw_iron_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:raw_iron_block"],
+      "result": { "item": "item:raw_iron", "count": 9 }
+    },
+    {
+      "id": "gold_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:gold_ingot" },
+      "result": { "item": "block:gold_block", "count": 1 }
+    },
+    {
+      "id": "gold_ingot_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:gold_block"],
+      "result": { "item": "item:gold_ingot", "count": 9 }
+    },
+    {
+      "id": "raw_gold_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:raw_gold" },
+      "result": { "item": "block:raw_gold_block", "count": 1 }
+    },
+    {
+      "id": "raw_gold_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:raw_gold_block"],
+      "result": { "item": "item:raw_gold", "count": 9 }
+    },
+    {
+      "id": "copper_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:copper_ingot" },
+      "result": { "item": "block:copper_block", "count": 1 }
+    },
+    {
+      "id": "copper_ingot_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:copper_block"],
+      "result": { "item": "item:copper_ingot", "count": 9 }
+    },
+    {
+      "id": "raw_copper_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:raw_copper" },
+      "result": { "item": "block:raw_copper_block", "count": 1 }
+    },
+    {
+      "id": "raw_copper_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:raw_copper_block"],
+      "result": { "item": "item:raw_copper", "count": 9 }
+    },
+    {
+      "id": "diamond_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:diamond" },
+      "result": { "item": "block:diamond_block", "count": 1 }
+    },
+    {
+      "id": "diamond_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:diamond_block"],
+      "result": { "item": "item:diamond", "count": 9 }
+    },
+    {
+      "id": "emerald_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:emerald" },
+      "result": { "item": "block:emerald_block", "count": 1 }
+    },
+    {
+      "id": "emerald_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:emerald_block"],
+      "result": { "item": "item:emerald", "count": 9 }
+    },
+    {
+      "id": "lapis_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:lapis_lazuli" },
+      "result": { "item": "block:lapis_block", "count": 1 }
+    },
+    {
+      "id": "lapis_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:lapis_block"],
+      "result": { "item": "item:lapis_lazuli", "count": 9 }
+    },
+    {
+      "id": "redstone_block",
+      "type": "shaped",
+      "pattern": ["XXX", "XXX", "XXX"],
+      "key": { "X": "item:redstone" },
+      "result": { "item": "block:redstone_block", "count": 1 }
+    },
+    {
+      "id": "redstone_from_block",
+      "type": "shapeless",
+      "ingredients": ["block:redstone_block"],
+      "result": { "item": "item:redstone", "count": 9 }
+    },
+
+    {
+      "id": "iron_ingot_from_nuggets",
+      "type": "shaped",
+      "pattern": ["NNN", "NNN", "NNN"],
+      "key": { "N": "item:iron_nugget" },
+      "result": { "item": "item:iron_ingot", "count": 1 }
+    },
+    {
+      "id": "iron_nugget_from_ingot",
+      "type": "shapeless",
+      "ingredients": ["item:iron_ingot"],
+      "result": { "item": "item:iron_nugget", "count": 9 }
+    },
+    {
+      "id": "gold_ingot_from_nuggets",
+      "type": "shaped",
+      "pattern": ["NNN", "NNN", "NNN"],
+      "key": { "N": "item:gold_nugget" },
+      "result": { "item": "item:gold_ingot", "count": 1 }
+    },
+    {
+      "id": "gold_nugget_from_ingot",
+      "type": "shapeless",
+      "ingredients": ["item:gold_ingot"],
+      "result": { "item": "item:gold_nugget", "count": 9 }
+    },
+    {
+      "id": "copper_ingot_from_nuggets",
+      "type": "shaped",
+      "pattern": ["NNN", "NNN", "NNN"],
+      "key": { "N": "item:copper_nugget" },
+      "result": { "item": "item:copper_ingot", "count": 1 }
+    },
+    {
+      "id": "copper_nugget_from_ingot",
+      "type": "shapeless",
+      "ingredients": ["item:copper_ingot"],
+      "result": { "item": "item:copper_nugget", "count": 9 }
+    },
+
+    {
+      "id": "blaze_powder",
+      "type": "shapeless",
+      "ingredients": ["item:blaze_rod"],
+      "result": { "item": "item:blaze_powder", "count": 2 }
+    },
+    {
+      "id": "glass_bottle",
+      "type": "shaped",
+      "pattern": [
+        "G G",
+        " G "
+      ],
+      "key": { "G": "block:glass" },
+      "result": { "item": "item:glass_bottle", "count": 3 }
+    },
+    {
+      "id": "paper",
+      "type": "shaped",
+      "pattern": ["SSS"],
+      "key": { "S": "block:sugarcane" },
+      "result": { "item": "item:paper", "count": 3 }
+    },
+    {
+      "id": "book",
+      "type": "shapeless",
+      "ingredients": [
+        { "item": "item:paper", "count": 3 },
+        "item:leather"
+      ],
+      "result": { "item": "item:book", "count": 1 }
+    },
+    {
+      "id": "book_and_quill",
+      "type": "shapeless",
+      "ingredients": ["item:book", "item:ink_sac", "item:feather"],
+      "result": { "item": "item:book_and_quill", "count": 1 }
+    },
+    {
+      "id": "bread",
+      "type": "shaped",
+      "pattern": ["WWW"],
+      "key": { "W": "item:wheat" },
+      "result": { "item": "item:bread", "count": 1 }
+    },
+    {
+      "id": "golden_carrot",
+      "type": "shaped",
+      "pattern": [
+        "NNN",
+        "NCN",
+        "NNN"
+      ],
+      "key": {
+        "N": "item:gold_nugget",
+        "C": "item:carrot"
+      },
+      "result": { "item": "item:golden_carrot", "count": 1 }
+    },
+    {
+      "id": "shears",
+      "type": "shaped",
+      "pattern": [
+        " I",
+        "I "
+      ],
+      "key": { "I": "item:iron_ingot" },
+      "result": { "item": "item:shears", "count": 1 }
+    },
+    {
+      "id": "flint_and_steel",
+      "type": "shapeless",
+      "ingredients": ["item:iron_ingot", "item:flint"],
+      "result": { "item": "item:flint_and_steel", "count": 1 }
+    },
+    {
+      "id": "bucket",
+      "type": "shaped",
+      "pattern": [
+        "I I",
+        " I "
+      ],
+      "key": { "I": "item:iron_ingot" },
+      "result": { "item": "item:bucket", "count": 1 }
+    },
+
+    {
+      "id": "wooden_sword",
+      "type": "shaped",
+      "pattern": ["M", "M", "S"],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_sword", "count": 1 }
+    },
+    {
+      "id": "wooden_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_pickaxe", "count": 1 }
+    },
+    {
+      "id": "wooden_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_axe", "count": 1 }
+    },
+    {
+      "id": "wooden_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_shovel", "count": 1 }
+    },
+    {
+      "id": "wooden_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_hoe", "count": 1 }
+    },
+
+    {
+      "id": "stone_sword",
+      "type": "shaped",
+      "pattern": ["M", "M", "S"],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_sword", "count": 1 }
+    },
+    {
+      "id": "stone_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_pickaxe", "count": 1 }
+    },
+    {
+      "id": "stone_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_axe", "count": 1 }
+    },
+    {
+      "id": "stone_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_shovel", "count": 1 }
+    },
+    {
+      "id": "stone_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_hoe", "count": 1 }
+    },
+
+    {
+      "id": "copper_sword",
+      "type": "shaped",
+      "pattern": ["M", "M", "S"],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_sword", "count": 1 }
+    },
+    {
+      "id": "copper_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_pickaxe", "count": 1 }
+    },
+    {
+      "id": "copper_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_axe", "count": 1 }
+    },
+    {
+      "id": "copper_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_shovel", "count": 1 }
+    },
+    {
+      "id": "copper_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_hoe", "count": 1 }
+    },
+
+    {
+      "id": "iron_sword",
+      "type": "shaped",
+      "pattern": ["M", "M", "S"],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_sword", "count": 1 }
+    },
+    {
+      "id": "iron_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_pickaxe", "count": 1 }
+    },
+    {
+      "id": "iron_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_axe", "count": 1 }
+    },
+    {
+      "id": "iron_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_shovel", "count": 1 }
+    },
+    {
+      "id": "iron_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_hoe", "count": 1 }
+    },
+
+    {
+      "id": "golden_sword",
+      "type": "shaped",
+      "pattern": ["M", "M", "S"],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_sword", "count": 1 }
+    },
+    {
+      "id": "golden_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_pickaxe", "count": 1 }
+    },
+    {
+      "id": "golden_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_axe", "count": 1 }
+    },
+    {
+      "id": "golden_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_shovel", "count": 1 }
+    },
+    {
+      "id": "golden_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_hoe", "count": 1 }
+    },
+
+    {
+      "id": "diamond_sword",
+      "type": "shaped",
+      "pattern": ["M", "M", "S"],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_sword", "count": 1 }
+    },
+    {
+      "id": "diamond_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_pickaxe", "count": 1 }
+    },
+    {
+      "id": "diamond_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_axe", "count": 1 }
+    },
+    {
+      "id": "diamond_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_shovel", "count": 1 }
+    },
+    {
+      "id": "diamond_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_hoe", "count": 1 }
+    },
+
+    {
+      "id": "leather_helmet",
+      "type": "shaped",
+      "pattern": ["MMM", "M M"],
+      "key": { "M": "item:leather" },
+      "result": { "item": "item:leather_helmet", "count": 1 }
+    },
+    {
+      "id": "leather_chestplate",
+      "type": "shaped",
+      "pattern": ["M M", "MMM", "MMM"],
+      "key": { "M": "item:leather" },
+      "result": { "item": "item:leather_chestplate", "count": 1 }
+    },
+    {
+      "id": "leather_leggings",
+      "type": "shaped",
+      "pattern": ["MMM", "M M", "M M"],
+      "key": { "M": "item:leather" },
+      "result": { "item": "item:leather_leggings", "count": 1 }
+    },
+    {
+      "id": "leather_boots",
+      "type": "shaped",
+      "pattern": ["M M", "M M"],
+      "key": { "M": "item:leather" },
+      "result": { "item": "item:leather_boots", "count": 1 }
+    },
+
+    {
+      "id": "copper_helmet",
+      "type": "shaped",
+      "pattern": ["MMM", "M M"],
+      "key": { "M": "item:copper_ingot" },
+      "result": { "item": "item:copper_helmet", "count": 1 }
+    },
+    {
+      "id": "copper_chestplate",
+      "type": "shaped",
+      "pattern": ["M M", "MMM", "MMM"],
+      "key": { "M": "item:copper_ingot" },
+      "result": { "item": "item:copper_chestplate", "count": 1 }
+    },
+    {
+      "id": "copper_leggings",
+      "type": "shaped",
+      "pattern": ["MMM", "M M", "M M"],
+      "key": { "M": "item:copper_ingot" },
+      "result": { "item": "item:copper_leggings", "count": 1 }
+    },
+    {
+      "id": "copper_boots",
+      "type": "shaped",
+      "pattern": ["M M", "M M"],
+      "key": { "M": "item:copper_ingot" },
+      "result": { "item": "item:copper_boots", "count": 1 }
+    },
+
+    {
+      "id": "iron_helmet",
+      "type": "shaped",
+      "pattern": ["MMM", "M M"],
+      "key": { "M": "item:iron_ingot" },
+      "result": { "item": "item:iron_helmet", "count": 1 }
+    },
+    {
+      "id": "iron_chestplate",
+      "type": "shaped",
+      "pattern": ["M M", "MMM", "MMM"],
+      "key": { "M": "item:iron_ingot" },
+      "result": { "item": "item:iron_chestplate", "count": 1 }
+    },
+    {
+      "id": "iron_leggings",
+      "type": "shaped",
+      "pattern": ["MMM", "M M", "M M"],
+      "key": { "M": "item:iron_ingot" },
+      "result": { "item": "item:iron_leggings", "count": 1 }
+    },
+    {
+      "id": "iron_boots",
+      "type": "shaped",
+      "pattern": ["M M", "M M"],
+      "key": { "M": "item:iron_ingot" },
+      "result": { "item": "item:iron_boots", "count": 1 }
+    },
+
+    {
+      "id": "golden_helmet",
+      "type": "shaped",
+      "pattern": ["MMM", "M M"],
+      "key": { "M": "item:gold_ingot" },
+      "result": { "item": "item:golden_helmet", "count": 1 }
+    },
+    {
+      "id": "golden_chestplate",
+      "type": "shaped",
+      "pattern": ["M M", "MMM", "MMM"],
+      "key": { "M": "item:gold_ingot" },
+      "result": { "item": "item:golden_chestplate", "count": 1 }
+    },
+    {
+      "id": "golden_leggings",
+      "type": "shaped",
+      "pattern": ["MMM", "M M", "M M"],
+      "key": { "M": "item:gold_ingot" },
+      "result": { "item": "item:golden_leggings", "count": 1 }
+    },
+    {
+      "id": "golden_boots",
+      "type": "shaped",
+      "pattern": ["M M", "M M"],
+      "key": { "M": "item:gold_ingot" },
+      "result": { "item": "item:golden_boots", "count": 1 }
+    },
+
+    {
+      "id": "diamond_helmet",
+      "type": "shaped",
+      "pattern": ["MMM", "M M"],
+      "key": { "M": "item:diamond" },
+      "result": { "item": "item:diamond_helmet", "count": 1 }
+    },
+    {
+      "id": "diamond_chestplate",
+      "type": "shaped",
+      "pattern": ["M M", "MMM", "MMM"],
+      "key": { "M": "item:diamond" },
+      "result": { "item": "item:diamond_chestplate", "count": 1 }
+    },
+    {
+      "id": "diamond_leggings",
+      "type": "shaped",
+      "pattern": ["MMM", "M M", "M M"],
+      "key": { "M": "item:diamond" },
+      "result": { "item": "item:diamond_leggings", "count": 1 }
+    },
+    {
+      "id": "diamond_boots",
+      "type": "shaped",
+      "pattern": ["M M", "M M"],
+      "key": { "M": "item:diamond" },
+      "result": { "item": "item:diamond_boots", "count": 1 }
     }
   ]
 }

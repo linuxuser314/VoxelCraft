@@ -1,0 +1,124 @@
+{
+  "tags": {
+    "logs": [
+      "block:oak_log",
+      "block:birch_log",
+      "block:spruce_log",
+      "block:stripped_oak_log",
+      "block:stripped_birch_log",
+      "block:stripped_spruce_log"
+    ],
+    "planks": [
+      "block:oak_planks",
+      "block:birch_planks",
+      "block:spruce_planks",
+      "block:wood_planks"
+    ],
+    "wooden_blocks": [
+      "block:crafting_table",
+      "block:chest",
+      "block:barrel",
+      "block:bookshelf",
+      "block:cartography_table",
+      "block:fletching_table",
+      "block:lectern",
+      "block:loom",
+      "block:smithing_table",
+      "block:composter"
+    ],
+    "wooden_tools": [
+      "item:wooden_sword",
+      "item:wooden_pickaxe",
+      "item:wooden_axe",
+      "item:wooden_shovel",
+      "item:wooden_hoe"
+    ],
+    "saplings": [
+      "block:oak_sapling",
+      "block:birch_sapling",
+      "block:spruce_sapling"
+    ],
+    "iron_gear": [
+      "item:iron_sword",
+      "item:iron_pickaxe",
+      "item:iron_axe",
+      "item:iron_shovel",
+      "item:iron_hoe",
+      "item:iron_helmet",
+      "item:iron_chestplate",
+      "item:iron_leggings",
+      "item:iron_boots"
+    ],
+    "golden_gear": [
+      "item:golden_sword",
+      "item:golden_pickaxe",
+      "item:golden_axe",
+      "item:golden_shovel",
+      "item:golden_hoe",
+      "item:golden_helmet",
+      "item:golden_chestplate",
+      "item:golden_leggings",
+      "item:golden_boots"
+    ],
+    "copper_gear": [
+      "item:copper_sword",
+      "item:copper_pickaxe",
+      "item:copper_axe",
+      "item:copper_shovel",
+      "item:copper_hoe",
+      "item:copper_helmet",
+      "item:copper_chestplate",
+      "item:copper_leggings",
+      "item:copper_boots"
+    ]
+  },
+  "recipes": [
+    { "input": "item:raw_iron", "output": "item:iron_ingot", "xp": 1 },
+    { "input": "block:iron_ore", "output": "item:iron_ingot", "xp": 1 },
+    { "input": "block:deepslate_iron_ore", "output": "item:iron_ingot", "xp": 1 },
+
+    { "input": "item:raw_gold", "output": "item:gold_ingot", "xp": 1 },
+    { "input": "block:gold_ore", "output": "item:gold_ingot", "xp": 1 },
+    { "input": "block:deepslate_gold_ore", "output": "item:gold_ingot", "xp": 1 },
+
+    { "input": "item:raw_copper", "output": "item:copper_ingot", "xp": 1 },
+    { "input": "block:copper_ore", "output": "item:copper_ingot", "xp": 1 },
+    { "input": "block:deepslate_copper_ore", "output": "item:copper_ingot", "xp": 1 },
+
+    { "input": "block:coal_ore", "output": "item:coal", "xp": 1 },
+    { "input": "block:deepslate_coal_ore", "output": "item:coal", "xp": 1 },
+    { "input": "block:diamond_ore", "output": "item:diamond", "xp": 1 },
+    { "input": "block:deepslate_diamond_ore", "output": "item:diamond", "xp": 1 },
+    { "input": "block:emerald_ore", "output": "item:emerald", "xp": 1 },
+    { "input": "block:deepslate_emerald_ore", "output": "item:emerald", "xp": 1 },
+    { "input": "block:lapis_ore", "output": "item:lapis_lazuli", "xp": 1 },
+    { "input": "block:deepslate_lapis_ore", "output": "item:lapis_lazuli", "xp": 1 },
+    { "input": "block:redstone_ore", "output": "item:redstone", "xp": 1 },
+    { "input": "block:deepslate_redstone_ore", "output": "item:redstone", "xp": 1 },
+
+    { "input": "block:cobblestone", "output": "block:stone", "xp": 1 },
+    { "input": "block:stone", "output": "block:smooth_stone", "xp": 1 },
+    { "input": "block:sand", "output": "block:glass", "xp": 1 },
+    { "input": "item:clay_ball", "output": "item:brick", "xp": 1 },
+    { "input": "#logs", "output": "item:charcoal", "xp": 1 },
+
+    { "input": "item:potato", "output": "item:baked_potato", "xp": 1 },
+
+    { "input": "#iron_gear", "output": "item:iron_nugget", "xp": 1 },
+    { "input": "#golden_gear", "output": "item:gold_nugget", "xp": 1 },
+    { "input": "#copper_gear", "output": "item:copper_nugget", "xp": 1 }
+  ],
+  "fuels": [
+    { "item": "item:lava_bucket", "burn_ticks": 20000, "remainder": "item:bucket" },
+    { "item": "block:coal_block", "burn_ticks": 16000 },
+    { "item": "item:blaze_rod", "burn_ticks": 2400 },
+    { "item": "item:coal", "burn_ticks": 1600 },
+    { "item": "item:charcoal", "burn_ticks": 1600 },
+    { "item": "#logs", "burn_ticks": 300 },
+    { "item": "#planks", "burn_ticks": 300 },
+    { "item": "#wooden_blocks", "burn_ticks": 300 },
+    { "item": "#wooden_tools", "burn_ticks": 200 },
+    { "item": "item:stick", "burn_ticks": 100 },
+    { "item": "#saplings", "burn_ticks": 100 }
+  ]
+}

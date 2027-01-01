@@ -1,10 +1,16 @@
 use rustc_hash::FxHashMap;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 
 use crate::{
-    BlockInteraction, BlockRegistry, ContainerSlot, DragDistributeMode, GameMode, HOTBAR_SLOTS,
-    INVENTORY_SLOTS, ItemKind, ItemRegistry, PlayerInventory, SlotClickAction, SlotDelta,
-    SlotStack, dedup_slot_deltas,
+    BLOCK_AIR, BlockInteraction, BlockRegistry, ContainerSlot, DragDistributeMode, GameMode,
+    HOTBAR_SLOTS, INVENTORY_SLOTS, ItemKind, ItemRegistry, PlayerInventory, SlotClickAction,
+    SlotDelta, SlotStack, dedup_slot_deltas,
 };
+
+pub const SMELTING_JSON_PATH: &str = "assets/smelting.json";
 
 /// Standard furnace cook time in 20 TPS server ticks (10.0 seconds per item).
 pub const FURNACE_SMELT_TICKS: u16 = 200;
@@ -155,6 +161,77 @@ impl ContainerSnapshot {
     }
 }
 
+fn default_smelt_count() -> u8 {
+    1
+}
+
+fn default_cook_ticks() -> u16 {
+    FURNACE_SMELT_TICKS
+}
+
+fn default_smelt_xp() -> u16 {
+    1
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSmeltingFile {
+    #[serde(default)]
+    tags: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    recipes: Vec<RawSmeltRecipeDef>,
+    #[serde(default)]
+    fuels: Vec<RawFuelDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSmeltRecipeDef {
+    input: String,
+    output: String,
+    #[serde(default = "default_smelt_count")]
+    count: u8,
+    #[serde(default = "default_cook_ticks")]
+    cook_ticks: u16,
+    #[serde(default = "default_smelt_xp")]
+    xp: u16,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawFuelDef {
+    item: String,
+    burn_ticks: u16,
+    #[serde(default)]
+    remainder: Option<String>,
+}
+
+fn parse_smelt_item_kind(
+    spec: &str,
+    blocks: &BlockRegistry,
+    items: &ItemRegistry,
+) -> Option<ItemKind> {
+    let (prefix, name) = spec.split_once(':')?;
+    match prefix {
+        "block" => {
+            let id = blocks.id_by_name(name)?;
+            (id != BLOCK_AIR).then_some(ItemKind::Block(id))
+        }
+        "item" => items.id_by_name(name).map(ItemKind::Item),
+        _ => None,
+    }
+}
+
+fn expand_smelt_spec(
+    spec: &str,
+    tags: &HashMap<String, Vec<ItemKind>>,
+    blocks: &BlockRegistry,
+    items: &ItemRegistry,
+) -> Option<Vec<ItemKind>> {
+    if let Some(tag_name) = spec.strip_prefix('#') {
+        tags.get(tag_name).cloned()
+    } else {
+        parse_smelt_item_kind(spec, blocks, items).map(|kind| vec![kind])
+    }
+}
+
 /// Single smelting conversion rule resolved to concrete `ItemKind` IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SmeltRecipe {
@@ -163,14 +240,13 @@ pub struct SmeltRecipe {
     pub xp: u16,
 }
 
-/// Hardcoded smelting & fuel lookup table built from `BlockRegistry` and `ItemRegistry`.
-// WIP: Hardcoded for Pass 1; Pass 2 will load recipes from `assets/smelting.json`.
+/// Data-driven smelting & fuel lookup table loaded from `assets/smelting.json`.
 #[derive(Clone, Debug, Default)]
 pub struct SmeltingTable {
     recipes: FxHashMap<ItemKind, SmeltRecipe>,
     fuels: FxHashMap<ItemKind, u16>,
-    lava_bucket: Option<ItemKind>,
-    empty_bucket: Option<ItemKind>,
+    fuel_remainders: FxHashMap<ItemKind, ItemKind>,
+    // KEEP: Cached registry lookups for workstation smart-routing (EnchantingTable / BrewingStand).
     lapis_lazuli: Option<ItemKind>,
     blaze_powder: Option<ItemKind>,
 }
@@ -186,135 +262,163 @@ impl SmeltingTable {
         lava_bucket: Option<ItemKind>,
         empty_bucket: Option<ItemKind>,
     ) -> Self {
+        let mut fuel_remainders = FxHashMap::default();
+        if let (Some(lava), Some(empty)) = (lava_bucket, empty_bucket) {
+            fuel_remainders.insert(lava, empty);
+        }
         Self {
             recipes: recipes.into_iter().collect(),
             fuels: fuels.into_iter().collect(),
-            lava_bucket,
-            empty_bucket,
+            fuel_remainders,
             lapis_lazuli: None,
             blaze_powder: None,
         }
     }
 
-    /// Resolves standard Minecraft smelting recipes and fuel burn durations by registry name.
-    pub fn build_default(blocks: &BlockRegistry, items: &ItemRegistry) -> Self {
-        let mut table = Self::empty();
+    /// Loads smelting recipes and fuel burn durations from `assets/smelting.json`.
+    pub fn load_from_file<P: AsRef<Path>>(
+        path: P,
+        blocks: &BlockRegistry,
+        items: &ItemRegistry,
+    ) -> Self {
+        let path = path.as_ref();
+        let raw = fs::read_to_string(path).unwrap_or_else(|e| {
+            panic!(
+                "Required smelting registry file '{}' could not be read: {e}",
+                path.display()
+            )
+        });
+        let parsed: RawSmeltingFile = serde_json::from_str(&raw).unwrap_or_else(|e| {
+            panic!(
+                "Failed to parse smelting registry JSON '{}': {e}",
+                path.display()
+            )
+        });
 
-        let blk = |name: &str| blocks.id_by_name(name).map(ItemKind::Block);
-        let itm = |name: &str| items.id_by_name(name).map(ItemKind::Item);
+        let mut resolved_tags: HashMap<String, Vec<ItemKind>> = HashMap::new();
+        for (tag_name, entries) in &parsed.tags {
+            assert!(
+                !entries.is_empty(),
+                "Smelting tag '#{tag_name}' in '{}' must not be empty",
+                path.display()
+            );
+            let mut kinds = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let kind = parse_smelt_item_kind(entry, blocks, items).unwrap_or_else(|| {
+                    panic!(
+                        "Unknown block/item '{entry}' in smelting tag '#{tag_name}' in '{}'",
+                        path.display()
+                    )
+                });
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+            resolved_tags.insert(tag_name.clone(), kinds);
+        }
 
-        table.lava_bucket = itm("lava_bucket");
-        table.empty_bucket = itm("bucket");
-        table.lapis_lazuli = itm("lapis_lazuli");
-        table.blaze_powder = itm("blaze_powder");
+        let mut table = Self {
+            recipes: FxHashMap::default(),
+            fuels: FxHashMap::default(),
+            fuel_remainders: FxHashMap::default(),
+            lapis_lazuli: items.id_by_name("lapis_lazuli").map(ItemKind::Item),
+            blaze_powder: items.id_by_name("blaze_powder").map(ItemKind::Item),
+        };
 
-        let mut add_recipe = |input: Option<ItemKind>, output: Option<ItemKind>, xp: u16| {
-            if let (Some(inp), Some(out)) = (input, output) {
-                table.recipes.insert(
-                    inp,
-                    SmeltRecipe {
-                        output: SlotStack {
-                            kind: out,
-                            count: 1,
-                        },
-                        cook_ticks: FURNACE_SMELT_TICKS,
-                        xp,
-                    },
+        for raw_recipe in &parsed.recipes {
+            let output_kind =
+                parse_smelt_item_kind(&raw_recipe.output, blocks, items).unwrap_or_else(|| {
+                    panic!(
+                        "Unknown smelting output '{}' in '{}'",
+                        raw_recipe.output,
+                        path.display()
+                    )
+                });
+            let max_stack = output_kind.max_stack(items);
+            assert!(
+                raw_recipe.count >= 1 && raw_recipe.count <= max_stack,
+                "Invalid smelting output count {} (max {max_stack}) for '{}' in '{}'",
+                raw_recipe.count,
+                raw_recipe.output,
+                path.display()
+            );
+            assert!(
+                raw_recipe.cook_ticks >= 1,
+                "Smelting recipe '{}' -> '{}' in '{}' must have cook_ticks >= 1",
+                raw_recipe.input,
+                raw_recipe.output,
+                path.display()
+            );
+
+            let recipe = SmeltRecipe {
+                output: SlotStack {
+                    kind: output_kind,
+                    count: raw_recipe.count,
+                },
+                cook_ticks: raw_recipe.cook_ticks,
+                xp: raw_recipe.xp,
+            };
+
+            let inputs = expand_smelt_spec(&raw_recipe.input, &resolved_tags, blocks, items)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "Unknown smelting input '{}' in '{}'",
+                        raw_recipe.input,
+                        path.display()
+                    )
+                });
+            for input in inputs {
+                // WHY: Reject duplicate inputs eagerly so conflicting JSON entries never silently shadow each other.
+                let prev = table.recipes.insert(input, recipe);
+                assert!(
+                    prev.is_none(),
+                    "Duplicate smelting input '{}' ({:?}) in '{}'",
+                    raw_recipe.input,
+                    input,
+                    path.display()
                 );
             }
-        };
-
-        // Metals & ores
-        add_recipe(itm("raw_iron"), itm("iron_ingot"), 1);
-        add_recipe(blk("iron_ore"), itm("iron_ingot"), 1);
-        add_recipe(blk("deepslate_iron_ore"), itm("iron_ingot"), 1);
-
-        add_recipe(itm("raw_gold"), itm("gold_ingot"), 1);
-        add_recipe(blk("gold_ore"), itm("gold_ingot"), 1);
-        add_recipe(blk("deepslate_gold_ore"), itm("gold_ingot"), 1);
-
-        add_recipe(itm("raw_copper"), itm("copper_ingot"), 1);
-        add_recipe(blk("copper_ore"), itm("copper_ingot"), 1);
-        add_recipe(blk("deepslate_copper_ore"), itm("copper_ingot"), 1);
-
-        add_recipe(blk("coal_ore"), itm("coal"), 1);
-        add_recipe(blk("deepslate_coal_ore"), itm("coal"), 1);
-        add_recipe(blk("diamond_ore"), itm("diamond"), 1);
-        add_recipe(blk("deepslate_diamond_ore"), itm("diamond"), 1);
-        add_recipe(blk("emerald_ore"), itm("emerald"), 1);
-        add_recipe(blk("deepslate_emerald_ore"), itm("emerald"), 1);
-        add_recipe(blk("lapis_ore"), itm("lapis_lazuli"), 1);
-        add_recipe(blk("deepslate_lapis_ore"), itm("lapis_lazuli"), 1);
-        add_recipe(blk("redstone_ore"), itm("redstone"), 1);
-        add_recipe(blk("deepslate_redstone_ore"), itm("redstone"), 1);
-
-        // Building blocks & materials
-        add_recipe(blk("cobblestone"), blk("stone"), 1);
-        add_recipe(blk("stone"), blk("smooth_stone"), 1);
-        add_recipe(blk("sand"), blk("glass"), 1);
-        add_recipe(itm("clay_ball"), itm("brick"), 1);
-
-        // Charcoal from logs (regular & stripped)
-        for log_name in [
-            "oak_log",
-            "birch_log",
-            "spruce_log",
-            "stripped_oak_log",
-            "stripped_birch_log",
-            "stripped_spruce_log",
-        ] {
-            add_recipe(blk(log_name), itm("charcoal"), 1);
         }
 
-        // Food
-        add_recipe(itm("potato"), itm("baked_potato"), 1);
+        for raw_fuel in &parsed.fuels {
+            assert!(
+                raw_fuel.burn_ticks >= 1,
+                "Fuel '{}' in '{}' must have burn_ticks >= 1",
+                raw_fuel.item,
+                path.display()
+            );
+            let remainder = raw_fuel.remainder.as_deref().map(|spec| {
+                parse_smelt_item_kind(spec, blocks, items).unwrap_or_else(|| {
+                    panic!(
+                        "Unknown fuel remainder '{spec}' for '{}' in '{}'",
+                        raw_fuel.item,
+                        path.display()
+                    )
+                })
+            });
 
-        // Fuels (burn duration in 20 TPS ticks: 200 ticks = 1 item)
-        let mut add_fuel = |fuel: Option<ItemKind>, ticks: u16| {
-            if let Some(kind) = fuel {
-                table.fuels.insert(kind, ticks);
+            let fuel_kinds = expand_smelt_spec(&raw_fuel.item, &resolved_tags, blocks, items)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "Unknown fuel item '{}' in '{}'",
+                        raw_fuel.item,
+                        path.display()
+                    )
+                });
+            for kind in fuel_kinds {
+                let prev = table.fuels.insert(kind, raw_fuel.burn_ticks);
+                assert!(
+                    prev.is_none(),
+                    "Duplicate fuel entry '{}' ({:?}) in '{}'",
+                    raw_fuel.item,
+                    kind,
+                    path.display()
+                );
+                if let Some(rem) = remainder {
+                    table.fuel_remainders.insert(kind, rem);
+                }
             }
-        };
-
-        add_fuel(itm("lava_bucket"), 20_000);
-        add_fuel(blk("coal_block"), 16_000);
-        add_fuel(itm("blaze_rod"), 2_400);
-        add_fuel(itm("coal"), 1_600);
-        add_fuel(itm("charcoal"), 1_600);
-
-        for wood_block in [
-            "oak_log",
-            "birch_log",
-            "spruce_log",
-            "stripped_oak_log",
-            "stripped_birch_log",
-            "stripped_spruce_log",
-            "oak_planks",
-            "birch_planks",
-            "spruce_planks",
-            "wood_planks",
-            "crafting_table",
-            "chest",
-            "barrel",
-            "bookshelf",
-        ] {
-            add_fuel(blk(wood_block), 300);
         }
-
-        for wood_tool in [
-            "wooden_sword",
-            "wooden_pickaxe",
-            "wooden_axe",
-            "wooden_shovel",
-            "wooden_hoe",
-        ] {
-            add_fuel(itm(wood_tool), 200);
-        }
-
-        add_fuel(itm("stick"), 100);
-        add_fuel(blk("oak_sapling"), 100);
-        add_fuel(blk("birch_sapling"), 100);
-        add_fuel(blk("spruce_sapling"), 100);
 
         table
     }
@@ -337,11 +441,7 @@ impl SmeltingTable {
     /// Returns the leftover container item when a fuel is consumed (e.g. `lava_bucket` -> `bucket`).
     #[inline]
     pub fn fuel_remainder(&self, fuel: ItemKind) -> Option<ItemKind> {
-        if self.lava_bucket == Some(fuel) {
-            self.empty_bucket
-        } else {
-            None
-        }
+        self.fuel_remainders.get(&fuel).copied()
     }
 
     #[inline]
@@ -1315,6 +1415,29 @@ mod tests {
         assert!(overflow.is_empty() && !deltas.is_empty() && changed);
         assert_eq!(table.slot(ENCHANT_SLOT_TARGET), None);
         assert_eq!(inv.slot(0).map(|s| s.count), Some(5));
+    }
+
+    #[test]
+    fn assets_smelting_json_loads_cleanly() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let blocks = BlockRegistry::load_from_file(root.join(crate::BLOCKS_JSON_PATH));
+        let items = ItemRegistry::load_from_file(root.join(crate::ITEMS_JSON_PATH));
+        let smelting =
+            SmeltingTable::load_from_file(root.join(SMELTING_JSON_PATH), &blocks, &items);
+
+        let raw_iron = ItemKind::Item(items.id_by_name("raw_iron").unwrap());
+        let iron_ingot = ItemKind::Item(items.id_by_name("iron_ingot").unwrap());
+        let lava_bucket = ItemKind::Item(items.id_by_name("lava_bucket").unwrap());
+        let bucket = ItemKind::Item(items.id_by_name("bucket").unwrap());
+        let oak_log = ItemKind::Block(blocks.id_by_name("oak_log").unwrap());
+        let charcoal = ItemKind::Item(items.id_by_name("charcoal").unwrap());
+
+        assert_eq!(smelting.recipe(raw_iron).map(|r| r.output.kind), Some(iron_ingot));
+        assert_eq!(smelting.recipe(oak_log).map(|r| r.output.kind), Some(charcoal));
+        assert_eq!(smelting.fuel_ticks(lava_bucket), 20_000);
+        assert_eq!(smelting.fuel_remainder(lava_bucket), Some(bucket));
+        assert!(smelting.lapis_lazuli().is_some());
+        assert!(smelting.blaze_powder().is_some());
     }
 }
 

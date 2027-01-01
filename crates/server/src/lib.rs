@@ -10,8 +10,8 @@ use world::{
     DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DragDistributeMode, DropKind, DropPool,
     DropSnapshot, DropTable, DropUpdate, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter,
     InventorySnapshot, ItemKind, ItemRegistry, PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry,
-    SlotClickAction, SlotDelta, SlotStack, SmeltingTable, SpawnOutcome, VoxelSample,
-    WORLD_HEIGHT_CHUNKS, World, dedup_slot_deltas, is_block_solid,
+    SMELTING_JSON_PATH, SlotClickAction, SlotDelta, SlotStack, SmeltingTable, SpawnOutcome,
+    VoxelSample, WORLD_HEIGHT_CHUNKS, World, dedup_slot_deltas, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -999,7 +999,7 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
     let registry = BlockRegistry::load_from_file(BLOCKS_JSON_PATH);
     let items = ItemRegistry::load_from_file(ITEMS_JSON_PATH);
     let recipes = RecipeRegistry::load_from_file(RECIPES_JSON_PATH, &registry, &items);
-    let smelting = SmeltingTable::build_default(&registry, &items);
+    let smelting = SmeltingTable::load_from_file(SMELTING_JSON_PATH, &registry, &items);
     let drop_table = DropTable::build(&registry, &items);
 
     let mut state = ServerState {
