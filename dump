@@ -2,6 +2,7 @@
 set -euo pipefail
 
 OUT_FILE="dump.txt"
+WARN_LINE_LIMIT=2500
 
 file_count=0
 total_lines=0
@@ -32,6 +33,14 @@ write_header() {
    End every file block with a trailing newline.
 4. Add `// KEEP:` / `// WHY:` comments on code that might look unnecessary during
    future optimization or pruning so it isn't accidentally removed.
+5. At the very end of every response containing patches/files, emit a conventional
+   commit block (1-line summary <= 72 chars + 2-4 concise bullet points):
+   <<<COMMIT>>>
+   type(scope): concise summary
+
+   - Key change or architectural reason
+   - Cross-crate or protocol impact
+   <<<END_COMMIT>>>
 
 EOF
 }
@@ -117,7 +126,6 @@ parse_need_from_clip() {
     local found_any=0
 
     while IFS= read -r line || [[ -n "$line" ]]; do
-        # Strip leading/trailing whitespace and CR
         line="${line%$'\r'}"
         line="${line#"${line%%[![:space:]]*}"}"
         line="${line%"${line##*[![:space:]]}"}"
@@ -184,8 +192,20 @@ for file in "${targets[@]}"; do
     add_file "$file"
 done
 
+if command -v pbcopy >/dev/null 2>&1; then
+    pbcopy < "$OUT_FILE"
+    copied_clip="yes (copied to clipboard)"
+else
+    copied_clip="no"
+fi
+
 echo "=== Summary ==="
 echo "  Files copied: $file_count"
 echo "  Total lines:  $total_lines"
 echo "  Warnings:     $errors"
+echo "  Clipboard:    $copied_clip"
 echo "  Output:       $OUT_FILE"
+
+if [[ "$cmd" != "all" && "$total_lines" -gt "$WARN_LINE_LIMIT" ]]; then
+    echo "  [WARN] Dump exceeds ${WARN_LINE_LIMIT} lines — verify only needed files were requested." >&2
+fi

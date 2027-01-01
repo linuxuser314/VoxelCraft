@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+auto_commit=1
+if [[ "${1:-}" == "--no-commit" ]]; then
+    auto_commit=0
+fi
+
 # Read from stdin if piped, otherwise pull from macOS clipboard (pbpaste)
 if [ -t 0 ]; then
     if ! command -v pbpaste >/dev/null 2>&1; then
-        echo "ERROR: pbpaste not found. Pipe input instead: ./apply.sh < patch.txt" >&2
+        echo "ERROR: pbpaste not found. Pipe input instead: ./apply < patch.txt" >&2
         exit 1
     fi
     input=$(pbpaste)
@@ -21,6 +26,18 @@ patch_state="" # "" | "in_patch" | "search" | "replace"
 search_tmp=""
 replace_tmp=""
 patch_hunks=0
+
+in_commit=0
+has_commit=0
+commit_tmp=$(mktemp)
+
+cleanup() {
+    rm -f "$commit_tmp"
+    [[ -n "$tmp_file" ]] && rm -f "$tmp_file"
+    [[ -n "$search_tmp" ]] && rm -f "$search_tmp"
+    [[ -n "$replace_tmp" ]] && rm -f "$replace_tmp"
+}
+trap cleanup EXIT
 
 files_created=0
 files_updated=0
@@ -117,6 +134,16 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         continue
     fi
 
+    # --- Active COMMIT message capture ---
+    if [[ "$in_commit" -eq 1 ]]; then
+        if [[ "$line" == "<<<END_COMMIT>>>" ]]; then
+            in_commit=0
+        else
+            printf '%s\n' "$line" >> "$commit_tmp"
+        fi
+        continue
+    fi
+
     # --- Top-level directives ---
     if [[ "$line" =~ ^\<\<\<PATCH:\ *(.+)\>\>\>$ ]]; then
         flush_file
@@ -172,6 +199,11 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         else
             printf "  [SKIP]    Delete target not found: %s\n" "$target"
         fi
+    elif [[ "$line" == "<<<COMMIT>>>" ]]; then
+        flush_file
+        : > "$commit_tmp"
+        in_commit=1
+        has_commit=1
     elif [[ -n "$current_file" ]]; then
         printf '%s\n' "$line" >> "$tmp_file"
         current_lines=$((current_lines + 1))
@@ -181,12 +213,20 @@ done <<< "$input"
 if [[ -n "$current_file" ]]; then
     echo "  [ERROR]   Unclosed file block: $current_file (missing <<<END_FILE>>>)" >&2
     rm -f "$tmp_file"
+    tmp_file=""
     errors=$((errors + 1))
 fi
 
 if [[ -n "$patch_file" ]]; then
     echo "  [ERROR]   Unclosed patch block: $patch_file (missing <<<END_PATCH>>>)" >&2
     rm -f "$search_tmp" "$replace_tmp"
+    search_tmp=""
+    replace_tmp=""
+    errors=$((errors + 1))
+fi
+
+if [[ "$in_commit" -eq 1 ]]; then
+    echo "  [ERROR]   Unclosed <<<COMMIT>>> block (missing <<<END_COMMIT>>>)" >&2
     errors=$((errors + 1))
 fi
 
@@ -202,4 +242,27 @@ if [[ "$files_created" -eq 0 && "$files_updated" -eq 0 && "$files_patched" -eq 0
     exit 1
 fi
 
-exit $((errors > 0 ? 1 : 0))
+if [[ "$errors" -gt 0 ]]; then
+    echo "=== Skipping cargo check due to patch errors ===" >&2
+    exit 1
+fi
+
+echo "=== Running cargo check --workspace --all-targets ==="
+if ! cargo check --workspace --all-targets; then
+    echo "=== cargo check FAILED — changes left uncommitted ===" >&2
+    exit 1
+fi
+
+echo "=== cargo check PASSED ==="
+
+if [[ "$auto_commit" -eq 1 && "$has_commit" -eq 1 && -s "$commit_tmp" ]]; then
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        echo "=== Committing changes ==="
+        git add -A
+        git commit -F "$commit_tmp"
+    else
+        echo "  [WARN] Not inside a git repository; skipping commit." >&2
+    fi
+elif [[ "$auto_commit" -eq 1 && "$has_commit" -eq 0 ]]; then
+    echo "  [INFO] No <<<COMMIT>>> block found; changes left staged/unstaged."
+fi
