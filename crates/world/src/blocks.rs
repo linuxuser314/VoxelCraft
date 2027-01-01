@@ -51,6 +51,47 @@ pub const BLOCK_SUGARCANE: u8 = 38;
 pub const BLOCK_FARMLAND_DRY: u8 = 39;
 pub const BLOCK_FARMLAND_WET: u8 = 40;
 pub const BLOCK_OBSIDIAN: u8 = 41;
+pub const BLOCK_COBBLESTONE: u8 = 42;
+pub const BLOCK_SMOOTH_STONE: u8 = 43;
+pub const BLOCK_BOOKSHELF: u8 = 44;
+pub const BLOCK_HAY_BLOCK: u8 = 45;
+pub const BLOCK_CHEST: u8 = 46;
+pub const BLOCK_FURNACE: u8 = 47;
+pub const BLOCK_ENCHANTING_TABLE: u8 = 48;
+pub const BLOCK_ANVIL: u8 = 49;
+pub const BLOCK_BREWING_STAND: u8 = 50;
+pub const BLOCK_BLAST_FURNACE: u8 = 51;
+pub const BLOCK_SMOKER: u8 = 52;
+pub const BLOCK_CARTOGRAPHY_TABLE: u8 = 53;
+pub const BLOCK_FLETCHING_TABLE: u8 = 54;
+pub const BLOCK_GRINDSTONE: u8 = 55;
+pub const BLOCK_LECTERN: u8 = 56;
+pub const BLOCK_LOOM: u8 = 57;
+pub const BLOCK_SMITHING_TABLE: u8 = 58;
+pub const BLOCK_STONECUTTER: u8 = 59;
+pub const BLOCK_BARREL: u8 = 60;
+pub const BLOCK_COMPOSTER: u8 = 61;
+pub const BLOCK_CAULDRON: u8 = 62;
+pub const BLOCK_COAL_BLOCK: u8 = 63;
+pub const BLOCK_IRON_BLOCK: u8 = 64;
+pub const BLOCK_RAW_IRON_BLOCK: u8 = 65;
+pub const BLOCK_GOLD_BLOCK: u8 = 66;
+pub const BLOCK_RAW_GOLD_BLOCK: u8 = 67;
+pub const BLOCK_COPPER_BLOCK: u8 = 68;
+pub const BLOCK_RAW_COPPER_BLOCK: u8 = 69;
+pub const BLOCK_DIAMOND_BLOCK: u8 = 70;
+pub const BLOCK_EMERALD_BLOCK: u8 = 71;
+pub const BLOCK_LAPIS_BLOCK: u8 = 72;
+pub const BLOCK_REDSTONE_BLOCK: u8 = 73;
+pub const BLOCK_STRIPPED_OAK_LOG: u8 = 74;
+pub const BLOCK_STRIPPED_BIRCH_LOG: u8 = 75;
+pub const BLOCK_STRIPPED_SPRUCE_LOG: u8 = 76;
+pub const BLOCK_OAK_SAPLING: u8 = 77;
+pub const BLOCK_BIRCH_SAPLING: u8 = 78;
+pub const BLOCK_SPRUCE_SAPLING: u8 = 79;
+pub const BLOCK_WHEAT_CROP: u8 = 80;
+pub const BLOCK_CARROT_CROP: u8 = 81;
+pub const BLOCK_POTATO_CROP: u8 = 82;
 
 /// Cardinal directions matching mesher face indices and shader shading:
 /// `0: +X`, `1: -X`, `2: +Y (top)`, `3: -Y (bottom)`, `4: +Z`, `5: -Z`.
@@ -195,6 +236,13 @@ pub enum BlockInteraction {
     #[default]
     None,
     CraftingTable,
+    // WIP: Container/workstation variants parsed from `blocks.json` and kept as inert
+    // no-ops on the server until their dedicated UIs and mechanics are implemented.
+    Chest,
+    Furnace,
+    EnchantingTable,
+    Anvil,
+    BrewingStand,
 }
 
 /// Flexible per-face texture specification parsed from `blocks.json`.

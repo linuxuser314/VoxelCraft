@@ -538,6 +538,12 @@ impl ServerState {
                     self.crafting.snapshot(self.crafting_mode),
                 ));
             }
+            // WIP: Utility blocks currently act as inert placeholders until their UIs exist.
+            BlockInteraction::Chest
+            | BlockInteraction::Furnace
+            | BlockInteraction::EnchantingTable
+            | BlockInteraction::Anvil
+            | BlockInteraction::BrewingStand => {}
         }
     }
 

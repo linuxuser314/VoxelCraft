@@ -5,7 +5,9 @@ members = [
     "crates/worldgen",
     "crates/server",
     "crates/client",
+    "crates/assetgen",
 ]
+# KEEP: Keep `assetgen` out of default-members so normal `cargo run` launches the client.
 default-members = ["crates/client"]
 
 [workspace.package]

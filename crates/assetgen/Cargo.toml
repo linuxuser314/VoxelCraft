@@ -1,0 +1,9 @@
+[package]
+name = "assetgen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true

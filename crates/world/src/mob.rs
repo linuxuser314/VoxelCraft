@@ -1,6 +1,10 @@
 use glam::Vec3;
 
-use crate::{BLOCK_AIR, BLOCK_SUGARCANE, BLOCK_WATER, CHUNK_SIZE, VoxelSample, World};
+use crate::{
+    BLOCK_AIR, BLOCK_BIRCH_SAPLING, BLOCK_CARROT_CROP, BLOCK_OAK_SAPLING, BLOCK_POTATO_CROP,
+    BLOCK_SPRUCE_SAPLING, BLOCK_SUGARCANE, BLOCK_WATER, BLOCK_WHEAT_CROP, CHUNK_SIZE, VoxelSample,
+    World,
+};
 
 const MAX_PHYSICS_SUBSTEP: f32 = 1.0 / 60.0;
 const COLLISION_SKIN: f32 = 1e-4;
@@ -205,7 +209,18 @@ pub struct MobMoveInput {
 
 #[inline]
 pub const fn is_block_solid(block_id: u8) -> bool {
-    !matches!(block_id, BLOCK_AIR | BLOCK_WATER | BLOCK_SUGARCANE)
+    !matches!(
+        block_id,
+        BLOCK_AIR
+            | BLOCK_WATER
+            | BLOCK_SUGARCANE
+            | BLOCK_OAK_SAPLING
+            | BLOCK_BIRCH_SAPLING
+            | BLOCK_SPRUCE_SAPLING
+            | BLOCK_WHEAT_CROP
+            | BLOCK_CARROT_CROP
+            | BLOCK_POTATO_CROP
+    )
 }
 
 #[inline]
