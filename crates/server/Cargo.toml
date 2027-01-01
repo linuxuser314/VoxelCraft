@@ -10,4 +10,5 @@ dos-resistant-hash = ["world/server"]
 [dependencies]
 world = { path = "../world" }
 worldgen = { path = "../worldgen" }
+glam.workspace = true
 rustc-hash.workspace = true

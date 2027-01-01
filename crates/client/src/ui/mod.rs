@@ -5,7 +5,10 @@ use std::time::Instant;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window};
-use world::GameMode;
+use world::{
+    BLOCK_BRICK, BLOCK_CRAFTING_TABLE, BLOCK_DIRT, BLOCK_GLASS, BLOCK_GRASS, BLOCK_OAK_LOG,
+    BLOCK_OAK_PLANKS, BLOCK_SAND, BLOCK_STONE, GameMode,
+};
 
 use crate::telemetry::DebugMetrics;
 
@@ -13,6 +16,18 @@ pub const HOTBAR_SLOTS: u8 = 9;
 /// Accumulated vertical trackpad pixels needed to advance one hotbar slot on macOS.
 const PIXEL_SCROLL_STEP: f32 = 24.0;
 const MAX_CHAT_MESSAGES: usize = 64;
+
+const DEFAULT_HOTBAR_BLOCKS: [u8; HOTBAR_SLOTS as usize] = [
+    BLOCK_STONE,
+    BLOCK_GRASS,
+    BLOCK_DIRT,
+    BLOCK_OAK_PLANKS,
+    BLOCK_BRICK,
+    BLOCK_OAK_LOG,
+    BLOCK_GLASS,
+    BLOCK_SAND,
+    BLOCK_CRAFTING_TABLE,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputTarget {
@@ -42,6 +57,10 @@ pub struct UiState {
     pub game_mode: GameMode,
     /// 0-indexed hotbar slot (`0..=8` maps to item bar slots `1..=9`).
     pub hotbar_slot: u8,
+    /// Block ID assigned to each of the 9 hotbar slots (updated via middle-click pick).
+    pub hotbar_blocks: [u8; HOTBAR_SLOTS as usize],
+    pub active_block_name: String,
+    pub mining_progress: f32,
     pub scroll_pixel_accum: f32,
     /// Visual-only dummy Survival HUD stats (not wired to damage/food/XP yet).
     pub dummy_health: u8,
@@ -83,6 +102,9 @@ impl UiOverlay {
                 game_mode: GameMode::Creative,
                 // Slot index 1 = item bar 2 (1.0x full Spectator speed).
                 hotbar_slot: 1,
+                hotbar_blocks: DEFAULT_HOTBAR_BLOCKS,
+                active_block_name: String::new(),
+                mining_progress: 0.0,
                 scroll_pixel_accum: 0.0,
                 dummy_health: 20,
                 dummy_hunger: 20,
@@ -90,7 +112,7 @@ impl UiOverlay {
                 dummy_xp_progress: 0.42,
                 pause_render_distance: initial_render_distance,
                 chat_log: vec![ChatMessage {
-                    text: "VoxelCraft HUD ready. Press T or / for chat, E for inventory, F3 for debug.".to_owned(),
+                    text: "VoxelCraft ready. LMB: Break, RMB: Place, MMB: Pick, M: Mode, F3: Debug.".to_owned(),
                     is_command: true,
                     timestamp: Instant::now(),
                 }],
@@ -136,6 +158,22 @@ impl UiOverlay {
     /// Returns the 0-indexed active hotbar slot (`0..=8` for item bar `1..=9`).
     pub fn hotbar_slot(&self) -> u8 {
         self.state.hotbar_slot
+    }
+
+    pub fn active_block_id(&self) -> u8 {
+        self.state.hotbar_blocks[self.state.hotbar_slot as usize]
+    }
+
+    pub fn set_active_block_id(&mut self, block_id: u8) {
+        self.state.hotbar_blocks[self.state.hotbar_slot as usize] = block_id;
+    }
+
+    pub fn set_active_block_name(&mut self, name: String) {
+        self.state.active_block_name = name;
+    }
+
+    pub fn set_mining_progress(&mut self, progress: f32) {
+        self.state.mining_progress = progress.clamp(0.0, 1.0);
     }
 
     pub fn take_quit_requested(&mut self) -> bool {
@@ -257,11 +295,12 @@ impl UiOverlay {
                     self.forward_to_egui(window, event);
                     return InputTarget::Ui;
                 }
-                if *button == MouseButton::Left
-                    && *state == ElementState::Pressed
-                    && !self.state.cursor_locked
-                {
-                    self.set_cursor_locked(true, Some(window));
+                if !self.state.cursor_locked {
+                    if *button == MouseButton::Left && *state == ElementState::Pressed {
+                        self.set_cursor_locked(true, Some(window));
+                    }
+                    // WHY: Consume all mouse clicks while unlocked so the capture click
+                    // never breaks or places a block immediately on focus regain.
                     return InputTarget::Ui;
                 }
                 InputTarget::Game
@@ -285,7 +324,7 @@ impl UiOverlay {
                     || matches!(
                         event,
                         WindowEvent::ModifiersChanged(_)
-                            | WindowEvent::ScaleFactorChanged { .. }
+                            | WindowEvent::ScaleFactorChanged{ .. }
                             | WindowEvent::Resized(_)
                     )
                 {

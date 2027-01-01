@@ -1,5 +1,16 @@
 use egui::{Align2, Color32, CornerRadius, FontId, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Vec2};
-use world::GameMode;
+use world::{
+    BLOCK_AIR, BLOCK_BEDROCK, BLOCK_BIRCH_LEAVES, BLOCK_BIRCH_LOG, BLOCK_BIRCH_PLANKS, BLOCK_BRICK,
+    BLOCK_COAL_ORE, BLOCK_COPPER_ORE, BLOCK_CRAFTING_TABLE, BLOCK_DEEPSLATE,
+    BLOCK_DEEPSLATE_COAL_ORE, BLOCK_DEEPSLATE_COPPER_ORE, BLOCK_DEEPSLATE_DIAMOND_ORE,
+    BLOCK_DEEPSLATE_EMERALD_ORE, BLOCK_DEEPSLATE_GOLD_ORE, BLOCK_DEEPSLATE_IRON_ORE,
+    BLOCK_DEEPSLATE_LAPIS_ORE, BLOCK_DEEPSLATE_REDSTONE_ORE, BLOCK_DIAMOND_ORE, BLOCK_DIRT,
+    BLOCK_EMERALD_ORE, BLOCK_FARMLAND_DRY, BLOCK_FARMLAND_WET, BLOCK_GLASS, BLOCK_GOLD_ORE,
+    BLOCK_GRASS, BLOCK_GRAVEL, BLOCK_IRON_ORE, BLOCK_LAPIS_ORE, BLOCK_OAK_LEAVES, BLOCK_OAK_LOG,
+    BLOCK_OAK_PLANKS, BLOCK_OBSIDIAN, BLOCK_REDSTONE_ORE, BLOCK_SAND, BLOCK_SPRUCE_LEAVES,
+    BLOCK_SPRUCE_LOG, BLOCK_SPRUCE_PLANKS, BLOCK_STONE, BLOCK_SUGARCANE, BLOCK_WATER, BLOCK_WOOD,
+    GameMode,
+};
 
 use super::{HOTBAR_SLOTS, UiState};
 use crate::telemetry::DebugMetrics;
@@ -35,7 +46,7 @@ const HUNGER_FULL: [&str; 9] = [
 ];
 
 /// Paints the Minecraft-styled HUD directly onto a foreground layer (no interactive widgets):
-/// crosshair, 9-slot hotbar, Survival hearts/hunger/XP bar, and unfocused capture prompt.
+/// crosshair, mining progress bar, 9-slot hotbar, Survival bars, and unfocused capture prompt.
 pub fn draw_hud(
     ctx: &egui::Context,
     state: &UiState,
@@ -47,6 +58,9 @@ pub fn draw_hud(
 
     if show_crosshair {
         draw_crosshair(&painter, screen.center());
+        if state.mining_progress > 0.001 {
+            draw_mining_bar(&painter, screen.center(), state.mining_progress);
+        }
     }
 
     // Subtle top-center hint when gameplay is active but the mouse isn't captured yet.
@@ -85,11 +99,27 @@ pub fn draw_hud(
         Vec2::new(hotbar_w, hotbar_h),
     );
 
-    draw_hotbar(&painter, hotbar_rect, state.hotbar_slot, state.game_mode);
+    draw_hotbar(
+        &painter,
+        hotbar_rect,
+        state.hotbar_slot,
+        &state.hotbar_blocks,
+        state.game_mode,
+    );
 
     match state.game_mode {
         GameMode::Survival => {
             draw_survival_bars(&painter, hotbar_rect, state);
+            if !state.active_block_name.is_empty() {
+                draw_shadowed_text(
+                    &painter,
+                    Pos2::new(hotbar_rect.center().x, hotbar_rect.top() - 46.0),
+                    Align2::CENTER_BOTTOM,
+                    &state.active_block_name,
+                    FontId::monospace(12.5),
+                    Color32::from_rgb(240, 240, 242),
+                );
+            }
         }
         GameMode::Spectator => {
             let label = format!("Spectator Speed: {:.1} b/s  (Scroll or 1-9)", metrics.spectator_speed);
@@ -102,7 +132,18 @@ pub fn draw_hud(
                 Color32::from_rgb(195, 235, 255),
             );
         }
-        GameMode::Creative => {}
+        GameMode::Creative => {
+            if !state.active_block_name.is_empty() {
+                draw_shadowed_text(
+                    &painter,
+                    Pos2::new(hotbar_rect.center().x, hotbar_rect.top() - 12.0),
+                    Align2::CENTER_BOTTOM,
+                    &state.active_block_name,
+                    FontId::monospace(12.5),
+                    Color32::from_rgb(240, 240, 242),
+                );
+            }
+        }
     }
 }
 
@@ -130,7 +171,38 @@ fn draw_crosshair(painter: &egui::Painter, center: Pos2) {
     painter.rect_filled(v_bar, CornerRadius::ZERO, fill);
 }
 
-fn draw_hotbar(painter: &egui::Painter, bar: Rect, active_slot: u8, mode: GameMode) {
+fn draw_mining_bar(painter: &egui::Painter, center: Pos2, progress: f32) {
+    let bar_w = 46.0;
+    let bar_h = 5.0;
+    let rect = Rect::from_center_size(
+        Pos2::new(center.x.round(), center.y.round() + 18.0),
+        Vec2::new(bar_w, bar_h),
+    );
+    painter.rect_filled(
+        rect.expand(1.0),
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(10, 10, 14, 210),
+    );
+    painter.rect_filled(
+        rect,
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(40, 42, 48, 220),
+    );
+    let fill_w = (bar_w * progress.clamp(0.0, 1.0)).max(1.0);
+    painter.rect_filled(
+        Rect::from_min_size(rect.min, Vec2::new(fill_w, bar_h)),
+        CornerRadius::ZERO,
+        Color32::from_rgb(245, 165, 58),
+    );
+}
+
+fn draw_hotbar(
+    painter: &egui::Painter,
+    bar: Rect,
+    active_slot: u8,
+    hotbar_blocks: &[u8; HOTBAR_SLOTS as usize],
+    mode: GameMode,
+) {
     let alpha = if mode == GameMode::Spectator { 140 } else { 215 };
 
     // Outer dark stone frame
@@ -182,13 +254,18 @@ fn draw_hotbar(painter: &egui::Painter, bar: Rect, active_slot: u8, mode: GameMo
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(138, 138, 146, alpha)),
         );
 
+        let block_id = hotbar_blocks[idx as usize];
+        if block_id != BLOCK_AIR {
+            draw_block_swatch(painter, slot_rect.shrink(8.0), block_id, alpha);
+        }
+
         // Slot number tag (1..=9)
         painter.text(
             Pos2::new(slot_rect.left() + 4.0, slot_rect.top() + 2.0),
             Align2::LEFT_TOP,
             format!("{}", idx + 1),
             FontId::monospace(10.0),
-            Color32::from_rgba_unmultiplied(210, 210, 215, 165),
+            Color32::from_rgba_unmultiplied(230, 230, 235, 200),
         );
     }
 
@@ -213,6 +290,74 @@ fn draw_hotbar(painter: &egui::Painter, bar: Rect, active_slot: u8, mode: GameMo
             Stroke::new(1.0_f32, Color32::from_rgb(145, 145, 155)),
             StrokeKind::Inside,
         );
+    }
+}
+
+/// Paints a compact beveled 2D color swatch for a block ID inside a hotbar/inventory slot.
+pub(super) fn draw_block_swatch(
+    painter: &egui::Painter,
+    rect: Rect,
+    block_id: u8,
+    alpha: u8,
+) {
+    let (top, side) = block_swatch_colors(block_id);
+    let top_c = Color32::from_rgba_unmultiplied(top[0], top[1], top[2], alpha);
+    let side_c = Color32::from_rgba_unmultiplied(side[0], side[1], side[2], alpha);
+    let split_y = rect.top() + rect.height() * 0.35;
+
+    painter.rect_filled(
+        Rect::from_min_max(rect.min, Pos2::new(rect.right(), split_y)),
+        CornerRadius::ZERO,
+        top_c,
+    );
+    painter.rect_filled(
+        Rect::from_min_max(Pos2::new(rect.left(), split_y), rect.max),
+        CornerRadius::ZERO,
+        side_c,
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(18, 18, 22, alpha)),
+        StrokeKind::Inside,
+    );
+}
+
+fn block_swatch_colors(block_id: u8) -> ([u8; 3], [u8; 3]) {
+    match block_id {
+        BLOCK_STONE => ([136, 136, 136], [112, 112, 112]),
+        BLOCK_GRASS => ([104, 174, 72], [134, 96, 67]),
+        BLOCK_WOOD | BLOCK_OAK_PLANKS => ([182, 146, 92], [156, 122, 74]),
+        BLOCK_BRICK => ([168, 86, 68], [142, 68, 54]),
+        BLOCK_DIRT => ([140, 100, 70], [118, 82, 56]),
+        BLOCK_OAK_LOG => ([168, 136, 86], [108, 84, 52]),
+        BLOCK_OAK_LEAVES => ([72, 140, 56], [54, 112, 42]),
+        BLOCK_GLASS => ([206, 234, 245], [164, 206, 222]),
+        BLOCK_WATER => ([68, 132, 224], [48, 102, 198]),
+        BLOCK_SAND => ([226, 214, 158], [204, 190, 134]),
+        BLOCK_GRAVEL => ([142, 136, 134], [116, 110, 108]),
+        BLOCK_DEEPSLATE => ([84, 86, 94], [64, 66, 74]),
+        BLOCK_BEDROCK => ([58, 58, 62], [36, 36, 40]),
+        BLOCK_COAL_ORE | BLOCK_DEEPSLATE_COAL_ORE => ([72, 72, 76], [42, 42, 46]),
+        BLOCK_IRON_ORE | BLOCK_DEEPSLATE_IRON_ORE => ([196, 166, 142], [118, 112, 110]),
+        BLOCK_GOLD_ORE | BLOCK_DEEPSLATE_GOLD_ORE => ([238, 198, 64], [126, 118, 98]),
+        BLOCK_DIAMOND_ORE | BLOCK_DEEPSLATE_DIAMOND_ORE => ([86, 226, 224], [106, 122, 126]),
+        BLOCK_REDSTONE_ORE | BLOCK_DEEPSLATE_REDSTONE_ORE => ([214, 52, 48], [114, 96, 96]),
+        BLOCK_LAPIS_ORE | BLOCK_DEEPSLATE_LAPIS_ORE => ([56, 96, 206], [96, 104, 124]),
+        BLOCK_EMERALD_ORE | BLOCK_DEEPSLATE_EMERALD_ORE => ([56, 206, 96], [98, 120, 104]),
+        BLOCK_COPPER_ORE | BLOCK_DEEPSLATE_COPPER_ORE => ([210, 122, 78], [118, 116, 112]),
+        BLOCK_BIRCH_LOG => ([218, 212, 196], [230, 228, 222]),
+        BLOCK_BIRCH_LEAVES => ([104, 158, 72], [84, 134, 56]),
+        BLOCK_BIRCH_PLANKS => ([214, 198, 144], [190, 174, 122]),
+        BLOCK_SPRUCE_LOG => ([116, 86, 56], [76, 54, 34]),
+        BLOCK_SPRUCE_LEAVES => ([58, 102, 68], [44, 80, 52]),
+        BLOCK_SPRUCE_PLANKS => ([128, 94, 58], [108, 78, 46]),
+        BLOCK_CRAFTING_TABLE => ([188, 142, 86], [142, 98, 56]),
+        BLOCK_SUGARCANE => ([142, 208, 96], [114, 178, 74]),
+        BLOCK_FARMLAND_DRY => ([128, 90, 58], [118, 82, 56]),
+        BLOCK_FARMLAND_WET => ([82, 52, 32], [102, 68, 44]),
+        BLOCK_OBSIDIAN => ([46, 28, 66], [28, 18, 44]),
+        _ => ([180, 140, 180], [140, 104, 140]),
     }
 }
 

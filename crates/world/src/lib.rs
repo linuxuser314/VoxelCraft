@@ -163,6 +163,44 @@ impl World {
         VoxelSample::Loaded(chunk.get(lx, ly, lz))
     }
 
+    /// Mutates a single voxel inside a loaded column, allocating a `ChunkData` slot
+    /// on demand when placing a non-air block into an air-only chunk. Returns `false`
+    /// if out of world height bounds or the target column is not loaded.
+    pub fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block_id: u8) -> bool {
+        let world_height = WORLD_HEIGHT_CHUNKS * CHUNK_SIZE as i32;
+        if wy < 0 || wy >= world_height {
+            return false;
+        }
+
+        let cx = wx.div_euclid(CHUNK_SIZE as i32);
+        let cz = wz.div_euclid(CHUNK_SIZE as i32);
+        if !self.is_column_loaded(cx, cz) {
+            return false;
+        }
+
+        let cy = wy.div_euclid(CHUNK_SIZE as i32);
+        let pos = ChunkPos { x: cx, y: cy, z: cz };
+        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+
+        match self.chunk_map.get(&pos).copied() {
+            Some(idx) if idx != AIR_CHUNK => {
+                self.chunks[idx as usize].set(lx, ly, lz, block_id);
+                true
+            }
+            _ => {
+                if block_id == BLOCK_AIR {
+                    return true;
+                }
+                let mut chunk = ChunkData::new(pos);
+                chunk.set(lx, ly, lz, block_id);
+                self.insert_chunk(chunk);
+                true
+            }
+        }
+    }
+
     /// O(1) dense removal using `swap_remove`.
     pub fn unload_chunk(&mut self, pos: ChunkPos) {
         self.loaded_columns.remove(&(pos.x, pos.z));

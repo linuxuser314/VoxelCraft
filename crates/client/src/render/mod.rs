@@ -20,6 +20,42 @@ use textures::BlockTextures;
 
 const SKY_COLOR: [f32; 4] = [0.42, 0.68, 0.92, 1.0];
 
+const OUTLINE_SHADER_WGSL: &str = r#"
+struct Camera {
+    view_proj: mat4x4<f32>,
+    cam_pos: vec4<f32>,
+    fog_params: vec4<f32>,
+    fog_color: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> camera: Camera;
+
+@group(1) @binding(0)
+var<uniform> block_origin: vec4<f32>;
+
+struct VertexOutput {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) @interpolate(flat) progress: f32,
+};
+
+@vertex
+fn vs_outline(@location(0) pos: vec3<f32>) -> VertexOutput {
+    var out: VertexOutput;
+    out.clip_pos = camera.view_proj * vec4<f32>(pos + block_origin.xyz, 1.0);
+    out.progress = block_origin.w;
+    return out;
+}
+
+@fragment
+fn fs_outline(in: VertexOutput) -> @location(0) vec4<f32> {
+    let base = vec3<f32>(0.06, 0.06, 0.08);
+    let mining = vec3<f32>(0.98, 0.42, 0.14);
+    let color = mix(base, mining, clamp(in.progress, 0.0, 1.0));
+    return vec4<f32>(color, 0.88);
+}
+"#;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct CameraUniform {
@@ -147,6 +183,11 @@ pub struct Renderer {
     opaque_pipeline: wgpu::RenderPipeline,
     cutout_pipeline: wgpu::RenderPipeline,
     translucent_pipeline: wgpu::RenderPipeline,
+    outline_pipeline: wgpu::RenderPipeline,
+    outline_vertex_buffer: wgpu::Buffer,
+    outline_offset_buffer: wgpu::Buffer,
+    outline_bind_group: wgpu::BindGroup,
+    target_highlight: Option<([i32; 3], f32)>,
     depth_view: wgpu::TextureView,
     camera_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
@@ -353,6 +394,32 @@ impl Renderer {
             false,
         );
 
+        let outline_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Target Block Outline Shader"),
+            source: wgpu::ShaderSource::Wgsl(OUTLINE_SHADER_WGSL.into()),
+        });
+        let outline_pipeline =
+            create_outline_pipeline(&device, &pipeline_layout, &outline_shader, config.format);
+        let outline_vertices = unit_cube_wireframe_vertices(0.003);
+        let outline_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Target Outline Vertex Buffer"),
+            contents: bytemuck::cast_slice(&outline_vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let outline_offset_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Target Outline Offset Buffer"),
+            contents: bytemuck::bytes_of(&[0.0_f32; 4]),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let outline_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Target Outline Bind Group"),
+            layout: &offset_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: outline_offset_buffer.as_entire_binding(),
+            }],
+        });
+
         Self {
             camera,
             fog_start,
@@ -367,6 +434,11 @@ impl Renderer {
             opaque_pipeline,
             cutout_pipeline,
             translucent_pipeline,
+            outline_pipeline,
+            outline_vertex_buffer,
+            outline_offset_buffer,
+            outline_bind_group,
+            target_highlight: None,
             depth_view,
             camera_buffer,
             bind_group,
@@ -394,6 +466,14 @@ impl Renderer {
         &self.world
     }
 
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.registry
+    }
+
+    pub fn set_target_highlight(&mut self, target: Option<([i32; 3], f32)>) {
+        self.target_highlight = target;
+    }
+
     pub fn render_stats(&self) -> RenderStats {
         RenderStats {
             adapter_name: self.adapter_name.clone(),
@@ -415,6 +495,46 @@ impl Renderer {
         self.world.mark_column_loaded(cx, cz);
     }
 
+    /// Applies an authoritative voxel update and marks the chunk + any touched
+    /// border-neighbor chunks dirty for immediate remeshing.
+    pub fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block_id: u8) {
+        if !self.world.set_block(wx, wy, wz, block_id) {
+            return;
+        }
+        let cx = wx.div_euclid(CHUNK_SIZE as i32);
+        let cy = wy.div_euclid(CHUNK_SIZE as i32);
+        let cz = wz.div_euclid(CHUNK_SIZE as i32);
+        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+
+        self.dirty_chunks.insert(ChunkPos { x: cx, y: cy, z: cz });
+
+        let max = CHUNK_SIZE - 1;
+        if lx == 0 {
+            self.mark_dirty_if_loaded(ChunkPos { x: cx - 1, y: cy, z: cz });
+        } else if lx == max {
+            self.mark_dirty_if_loaded(ChunkPos { x: cx + 1, y: cy, z: cz });
+        }
+        if ly == 0 {
+            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy - 1, z: cz });
+        } else if ly == max {
+            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy + 1, z: cz });
+        }
+        if lz == 0 {
+            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy, z: cz - 1 });
+        } else if lz == max {
+            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy, z: cz + 1 });
+        }
+    }
+
+    #[inline]
+    fn mark_dirty_if_loaded(&mut self, pos: ChunkPos) {
+        if self.world.get_chunk(pos).is_some() {
+            self.dirty_chunks.insert(pos);
+        }
+    }
+
     /// Stores incoming chunk data and queues it + loaded orthogonal neighbors for meshing.
     pub fn upload_chunk(&mut self, chunk: ChunkData) {
         let pos = chunk.pos;
@@ -422,9 +542,7 @@ impl Renderer {
         self.dirty_chunks.insert(pos);
 
         for npos in neighbor_positions(pos) {
-            if self.world.get_chunk(npos).is_some() {
-                self.dirty_chunks.insert(npos);
-            }
+            self.mark_dirty_if_loaded(npos);
         }
     }
 
@@ -567,6 +685,12 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
 
+        if let Some(([wx, wy, wz], progress)) = self.target_highlight {
+            let origin: [f32; 4] = [wx as f32, wy as f32, wz as f32, progress];
+            self.queue
+                .write_buffer(&self.outline_offset_buffer, 0, bytemuck::bytes_of(&origin));
+        }
+
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture
@@ -600,7 +724,7 @@ impl Renderer {
         let mut triangles = 0u64;
         let record_timestamps = self.gpu_timer.as_ref().is_some_and(|t| !t.in_flight);
 
-        // Pass 1: 3D voxel world (opaque -> cutout -> back-to-front translucent)
+        // Pass 1: 3D voxel world (opaque -> cutout -> back-to-front translucent -> target outline)
         {
             let timestamp_writes = if record_timestamps {
                 self.gpu_timer.as_ref().map(|t| wgpu::RenderPassTimestampWrites {
@@ -677,6 +801,15 @@ impl Renderer {
                         triangles += (sub.num_indices / 3) as u64;
                     }
                 }
+            }
+
+            // 1d. Targeted block wireframe outline
+            if self.target_highlight.is_some() {
+                pass.set_pipeline(&self.outline_pipeline);
+                pass.set_bind_group(1, &self.outline_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.outline_vertex_buffer.slice(..));
+                pass.draw(0..24, 0..1);
+                draw_calls += 1;
             }
         }
 
@@ -804,6 +937,76 @@ fn create_voxel_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+fn create_outline_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Target Block Outline Pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_outline"),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<[f32; 3]>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            }],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_outline"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::LineList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::LessEqual,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+/// 12 edges (24 line-list vertices) slightly inflated by `eps` to prevent z-fighting.
+fn unit_cube_wireframe_vertices(eps: f32) -> [[f32; 3]; 24] {
+    let a = -eps;
+    let b = 1.0 + eps;
+    [
+        // Bottom loop
+        [a, a, a], [b, a, a],
+        [b, a, a], [b, a, b],
+        [b, a, b], [a, a, b],
+        [a, a, b], [a, a, a],
+        // Top loop
+        [a, b, a], [b, b, a],
+        [b, b, a], [b, b, b],
+        [b, b, b], [a, b, b],
+        [a, b, b], [a, b, a],
+        // Vertical pillars
+        [a, a, a], [a, b, a],
+        [b, a, a], [b, b, a],
+        [b, a, b], [b, b, b],
+        [a, a, b], [a, b, b],
+    ]
 }
 
 #[inline]

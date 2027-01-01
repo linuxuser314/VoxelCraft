@@ -4,6 +4,8 @@ use std::fs;
 use std::path::Path;
 
 pub const BLOCKS_JSON_PATH: &str = "assets/blocks.json";
+/// Sentinel `mine_ticks` value for unbreakable blocks in Survival (e.g. bedrock).
+pub const MINE_TICKS_UNBREAKABLE: u16 = u16::MAX;
 
 pub const BLOCK_AIR: u8 = 0;
 pub const BLOCK_STONE: u8 = 1;
@@ -215,6 +217,9 @@ pub enum TextureSpec {
 pub struct BlockDef {
     pub id: u8,
     pub name: String,
+    /// Base mining duration in 1/20s ticks (`None`/`Some(0)` = instant, `u16::MAX` = unbreakable).
+    #[serde(default)]
+    pub mine_ticks: Option<u16>,
     #[serde(default)]
     pub render: RenderMode,
     /// Whether shared faces between two adjacent blocks of the exact same ID are culled.
@@ -229,10 +234,11 @@ struct BlocksFile {
     blocks: Vec<BlockDef>,
 }
 
-/// Compact runtime entry stored in a flat 256-slot table for O(1) meshing lookups.
+/// Compact runtime entry stored in a flat 256-slot table for O(1) meshing & gameplay lookups.
 #[derive(Clone, Copy, Debug)]
 pub struct ResolvedBlock {
     pub defined: bool,
+    pub mine_ticks: Option<u16>,
     pub render: RenderMode,
     pub cull_same: bool,
     pub tiles: BlockFaceTiles,
@@ -241,10 +247,26 @@ pub struct ResolvedBlock {
 impl ResolvedBlock {
     const UNDEFINED: Self = Self {
         defined: false,
+        mine_ticks: None,
         render: RenderMode::Opaque,
         cull_same: true,
         tiles: BlockFaceTiles::all(0),
     };
+
+    #[inline]
+    pub const fn is_unbreakable(&self) -> bool {
+        matches!(self.mine_ticks, Some(MINE_TICKS_UNBREAKABLE))
+    }
+
+    /// Returns mining duration in seconds (`Some(0.0)` = instant, `None` = unbreakable).
+    #[inline]
+    pub fn mine_duration_secs(&self) -> Option<f32> {
+        match self.mine_ticks {
+            None | Some(0) => Some(0.0),
+            Some(MINE_TICKS_UNBREAKABLE) => None,
+            Some(ticks) => Some(ticks as f32 * 0.05),
+        }
+    }
 }
 
 /// Runtime block registry loaded from `assets/blocks.json`.
@@ -349,6 +371,7 @@ impl BlockRegistry {
 
             table[def.id as usize] = ResolvedBlock {
                 defined: true,
+                mine_ticks: def.mine_ticks,
                 render: def.render,
                 cull_same,
                 tiles,
@@ -377,5 +400,11 @@ impl BlockRegistry {
     pub fn id_by_name(&self, name: &str) -> Option<u8> {
         self.by_name.get(name).copied()
     }
-}
 
+    pub fn name(&self, block_id: u8) -> Option<&str> {
+        self.definitions
+            .iter()
+            .find(|def| def.id == block_id)
+            .map(|def| def.name.as_str())
+    }
+}

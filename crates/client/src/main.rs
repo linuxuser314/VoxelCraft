@@ -1,3 +1,4 @@
+mod interaction;
 mod player;
 mod render;
 mod telemetry;
@@ -17,6 +18,7 @@ use winit::{
 };
 use world::CHUNK_SIZE;
 
+use interaction::{BlockInteractor, InteractionAction};
 use player::PlayerController;
 use render::Renderer;
 use telemetry::{DebugMetrics, RenderStats, TelemetryTracker};
@@ -33,6 +35,7 @@ struct App {
     renderer: Option<Renderer>,
     ui: UiOverlay,
     player: PlayerController,
+    interactor: BlockInteractor,
     telemetry: TelemetryTracker,
     last_title: String,
     last_frame: Instant,
@@ -54,6 +57,7 @@ impl App {
             renderer: None,
             ui,
             player,
+            interactor: BlockInteractor::new(),
             telemetry: TelemetryTracker::new(),
             last_title: String::new(),
             last_frame: Instant::now(),
@@ -64,6 +68,15 @@ impl App {
     fn sync_ui_state(&mut self) {
         self.player.set_mode(self.ui.game_mode());
         self.player.set_hotbar_slot(self.ui.hotbar_slot());
+        if let Some(renderer) = self.renderer.as_ref() {
+            let block_id = self.ui.active_block_id();
+            let name = renderer
+                .registry()
+                .name(block_id)
+                .unwrap_or("unknown")
+                .to_owned();
+            self.ui.set_active_block_name(name);
+        }
     }
 
     fn refresh_window_title(&mut self) {
@@ -108,6 +121,12 @@ impl App {
                 Ok(ServerToClient::ChunkUnloaded(pos)) => {
                     renderer.remove_chunk(pos);
                 }
+                Ok(ServerToClient::BlockChanged {
+                    pos: [wx, wy, wz],
+                    block_id,
+                }) => {
+                    renderer.set_block(wx, wy, wz, block_id);
+                }
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }
@@ -131,6 +150,15 @@ impl App {
             }
             None => ([0, 0], 1.0),
         };
+        let target_block = self.interactor.target().map(|hit| {
+            let name = self
+                .renderer
+                .as_ref()
+                .and_then(|r| r.registry().name(hit.block_id))
+                .unwrap_or("unknown")
+                .to_owned();
+            (hit.pos, hit.block_id, name)
+        });
         DebugMetrics {
             fps,
             frame_ms,
@@ -150,6 +178,7 @@ impl App {
             game_mode: self.ui.game_mode(),
             hotbar_slot: self.ui.hotbar_slot(),
             spectator_speed: self.player.spectator_speed(),
+            target_block,
             rss_bytes: self.telemetry.rss_bytes(),
             cpu_system_pct: self.telemetry.cpu_system_pct(),
             cpu_cores_used: self.telemetry.cpu_cores_used(),
@@ -181,6 +210,7 @@ impl ApplicationHandler for App {
 
             self.window = Some(window);
             self.renderer = Some(renderer);
+            self.sync_ui_state();
             self.last_title = initial_title;
             self.last_frame = Instant::now();
         }
@@ -199,6 +229,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(false) => {
                 self.player.clear_keys();
+                self.interactor.clear_inputs();
                 self.ui.on_focus_lost(self.window.as_deref());
                 return;
             }
@@ -217,9 +248,57 @@ impl ApplicationHandler for App {
                 self.sync_with_server(now);
                 self.sync_ui_state();
 
+                let game_mode = self.ui.game_mode();
+                let active_block_id = self.ui.active_block_id();
+                let mut picked_block = None;
+
                 if let Some(renderer) = self.renderer.as_mut() {
                     self.player.update(dt, renderer.world());
                     self.player.sync_camera(&mut renderer.camera);
+
+                    let actions = self.interactor.update(
+                        dt,
+                        renderer.camera.position,
+                        renderer.camera.forward(),
+                        renderer.world(),
+                        renderer.registry(),
+                        game_mode,
+                        active_block_id,
+                    );
+
+                    for action in actions {
+                        match action {
+                            InteractionAction::BreakBlock { pos } => {
+                                let _ = self
+                                    .server
+                                    .tx
+                                    .send(ClientToServer::BreakBlock { pos, game_mode });
+                            }
+                            InteractionAction::PlaceBlock { pos, block_id } => {
+                                let aabb = self.player.body.aabb();
+                                let _ = self.server.tx.send(ClientToServer::PlaceBlock {
+                                    pos,
+                                    block_id,
+                                    player_aabb_min: aabb.min.to_array(),
+                                    player_aabb_max: aabb.max.to_array(),
+                                    game_mode,
+                                });
+                            }
+                            InteractionAction::PickBlock { block_id } => {
+                                picked_block = Some(block_id);
+                            }
+                        }
+                    }
+
+                    let progress = self.interactor.mining_progress();
+                    let highlight = self.interactor.target().map(|hit| (hit.pos, progress));
+                    renderer.set_target_highlight(highlight);
+                    self.ui.set_mining_progress(progress);
+                }
+
+                if let Some(block_id) = picked_block {
+                    self.ui.set_active_block_id(block_id);
+                    self.sync_ui_state();
                 }
 
                 self.refresh_window_title();
@@ -255,19 +334,36 @@ impl ApplicationHandler for App {
         let target = self.ui.handle_window_event(&window, &event);
         self.sync_ui_state();
 
-        if let WindowEvent::KeyboardInput {
-            event: key_event, ..
-        } = event
-        {
-            if let PhysicalKey::Code(code) = key_event.physical_key {
-                let pressed = key_event.state == ElementState::Pressed;
-                match target {
-                    InputTarget::Game => self.player.set_key(code, pressed, key_event.repeat),
-                    InputTarget::Ui => self.player.clear_keys(),
+        match event {
+            WindowEvent::KeyboardInput {
+                event: key_event, ..
+            } => {
+                if let PhysicalKey::Code(code) = key_event.physical_key {
+                    let pressed = key_event.state == ElementState::Pressed;
+                    match target {
+                        InputTarget::Game => self.player.set_key(code, pressed, key_event.repeat),
+                        InputTarget::Ui => {
+                            self.player.clear_keys();
+                            self.interactor.clear_inputs();
+                        }
+                    }
                 }
             }
-        } else if target == InputTarget::Ui {
-            self.player.clear_keys();
+            WindowEvent::MouseInput { state, button, .. } => match target {
+                InputTarget::Game => {
+                    self.interactor
+                        .set_mouse_button(button, state == ElementState::Pressed);
+                }
+                InputTarget::Ui => {
+                    self.interactor.clear_inputs();
+                }
+            },
+            _ => {
+                if target == InputTarget::Ui {
+                    self.player.clear_keys();
+                    self.interactor.clear_inputs();
+                }
+            }
         }
     }
 

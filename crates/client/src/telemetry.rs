@@ -45,6 +45,7 @@ pub struct DebugMetrics {
     pub game_mode: GameMode,
     pub hotbar_slot: u8,
     pub spectator_speed: f32,
+    pub target_block: Option<([i32; 3], u8, String)>,
     pub rss_bytes: Option<u64>,
     pub cpu_system_pct: Option<f32>,
     pub cpu_cores_used: Option<f32>,

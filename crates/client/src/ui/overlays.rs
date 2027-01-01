@@ -1,7 +1,8 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Id, LayerId, Margin, Order, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
 use std::time::{Duration, Instant};
-use world::CHUNK_SIZE;
+use world::{BLOCK_AIR, CHUNK_SIZE};
 
+use super::hud::draw_block_swatch;
 use super::{ActiveScreen, UiState};
 use crate::telemetry::{DebugMetrics, cardinal_from_yaw, format_bytes};
 
@@ -55,6 +56,11 @@ pub fn draw_debug_overlay(ctx: &egui::Context, state: &UiState, m: &DebugMetrics
         format!("Render Dist: {} chunks", m.active_render_distance)
     };
 
+    let target_line = match &m.target_block {
+        Some(([tx, ty, tz], id, name)) => format!("Target: {} {} {}  ({} #{})", tx, ty, tz, name, id),
+        None => "Target: none".to_owned(),
+    };
+
     let left_lines = [
         "VoxelCraft 0.1.0  (wgpu 24 / egui 0.31)".to_owned(),
         format!(
@@ -91,10 +97,12 @@ pub fn draw_debug_overlay(ctx: &egui::Context, state: &UiState, m: &DebugMetrics
             on_off(m.in_water)
         ),
         format!(
-            "Speed: {:.2} b/s  |  Hotbar: {}/9",
+            "Speed: {:.2} b/s  |  Hotbar: {}/9 ({})",
             speed,
-            m.hotbar_slot + 1
+            m.hotbar_slot + 1,
+            state.active_block_name
         ),
+        target_line,
     ];
 
     let cpu_line = match (m.cpu_system_pct, m.cpu_cores_used) {
@@ -326,7 +334,7 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
                     // 4 Armor slots
                     ui.vertical(|ui| {
                         for label in ["H", "C", "L", "B"] {
-                            draw_inventory_slot(ui, slot_px, Some(label), false);
+                            draw_inventory_slot(ui, slot_px, Some(label), BLOCK_AIR, false);
                             ui.add_space(gap);
                         }
                     });
@@ -367,15 +375,15 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.horizontal(|ui| {
-                                    draw_inventory_slot(ui, slot_px, None, false);
+                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
                                     ui.add_space(gap);
-                                    draw_inventory_slot(ui, slot_px, None, false);
+                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
                                 });
                                 ui.add_space(gap);
                                 ui.horizontal(|ui| {
-                                    draw_inventory_slot(ui, slot_px, None, false);
+                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
                                     ui.add_space(gap);
-                                    draw_inventory_slot(ui, slot_px, None, false);
+                                    draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
                                 });
                             });
                             ui.add_space(10.0);
@@ -386,7 +394,7 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
                                     .strong(),
                             );
                             ui.add_space(10.0);
-                            draw_inventory_slot(ui, slot_px, None, false);
+                            draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
                         });
                     });
                 });
@@ -398,7 +406,7 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::splat(gap);
                         for _col in 0..9 {
-                            draw_inventory_slot(ui, slot_px, None, false);
+                            draw_inventory_slot(ui, slot_px, None, BLOCK_AIR, false);
                         }
                     });
                     ui.add_space(gap);
@@ -415,6 +423,7 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
                             ui,
                             slot_px,
                             Some(&tag),
+                            state.hotbar_blocks[col as usize],
                             col == state.hotbar_slot,
                         );
                     }
@@ -425,7 +434,13 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &UiState) -> OverlayAc
     actions
 }
 
-fn draw_inventory_slot(ui: &mut egui::Ui, size: f32, tag: Option<&str>, active: bool) {
+fn draw_inventory_slot(
+    ui: &mut egui::Ui,
+    size: f32,
+    tag: Option<&str>,
+    block_id: u8,
+    active: bool,
+) {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     let p = ui.painter();
 
@@ -453,6 +468,10 @@ fn draw_inventory_slot(ui: &mut egui::Ui, size: f32, tag: Option<&str>, active: 
         [rect.right_top(), rect.right_bottom()],
         Stroke::new(1.5_f32, Color32::from_rgb(245, 245, 245)),
     );
+
+    if block_id != BLOCK_AIR {
+        draw_block_swatch(p, rect.shrink(7.0), block_id, 245);
+    }
 
     if active {
         p.rect_stroke(
