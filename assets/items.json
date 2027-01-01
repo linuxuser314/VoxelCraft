@@ -1,0 +1,12 @@
+{
+  "items": [
+    { "id": 1, "name": "coal", "texture": "coal.png", "max_stack": 64 },
+    { "id": 2, "name": "raw_iron", "texture": "raw_iron.png", "max_stack": 64 },
+    { "id": 3, "name": "raw_gold", "texture": "raw_gold.png", "max_stack": 64 },
+    { "id": 4, "name": "raw_copper", "texture": "raw_copper.png", "max_stack": 64 },
+    { "id": 5, "name": "diamond", "texture": "diamond.png", "max_stack": 64 },
+    { "id": 6, "name": "redstone", "texture": "redstone.png", "max_stack": 64 },
+    { "id": 7, "name": "lapis_lazuli", "texture": "lapis_lazuli.png", "max_stack": 64 },
+    { "id": 8, "name": "emerald", "texture": "emerald.png", "max_stack": 64 }
+  ]
+}

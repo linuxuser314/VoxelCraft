@@ -226,6 +226,16 @@ pub struct BlockDef {
     /// Defaults to `true` for opaque/translucent blocks and `false` for cutout blocks.
     #[serde(default)]
     pub cull_same: Option<bool>,
+    /// Optional data-driven drop override: `"none"`, `"block:<name>"`, or `"item:<name>"`.
+    /// When omitted, breaking the block in Survival drops 1x itself (`DropKind::Block(id)`).
+    #[serde(default)]
+    pub drop: Option<String>,
+    /// Optional drop stack count (defaults to 1 when a drop is produced).
+    #[serde(default)]
+    pub drop_count: Option<u16>,
+    /// Optional XP orb value spawned when mined in Survival.
+    #[serde(default)]
+    pub drop_xp: Option<u16>,
     pub textures: TextureSpec,
 }
 

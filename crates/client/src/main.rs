@@ -16,7 +16,7 @@ use winit::{
     keyboard::PhysicalKey,
     window::{Window, WindowId},
 };
-use world::CHUNK_SIZE;
+use world::{CHUNK_SIZE, GameMode};
 
 use interaction::{BlockInteractor, InteractionAction};
 use player::PlayerController;
@@ -40,6 +40,7 @@ struct App {
     last_title: String,
     last_frame: Instant,
     last_player_chunk: Option<(i32, i32)>,
+    last_sent_player_pos: Option<(Vec3, GameMode)>,
 }
 
 impl App {
@@ -62,6 +63,7 @@ impl App {
             last_title: String::new(),
             last_frame: Instant::now(),
             last_player_chunk: None,
+            last_sent_player_pos: None,
         }
     }
 
@@ -106,6 +108,24 @@ impl App {
             });
         }
 
+        // Send player torso center for server-side drop attraction & pickup checks.
+        let aabb = self.player.body.aabb();
+        let torso_center = (aabb.min + aabb.max) * 0.5;
+        let game_mode = self.ui.game_mode();
+        let pos_changed = match self.last_sent_player_pos {
+            Some((prev_pos, prev_mode)) => {
+                prev_mode != game_mode || torso_center.distance_squared(prev_pos) > 0.0004
+            }
+            None => true,
+        };
+        if pos_changed {
+            self.last_sent_player_pos = Some((torso_center, game_mode));
+            let _ = self.server.tx.send(ClientToServer::UpdatePlayerPos {
+                pos: torso_center.to_array(),
+                game_mode,
+            });
+        }
+
         let mut ingested_chunks = 0;
         let mut ingested_columns = 0;
         while ingested_chunks < MAX_CHUNKS_INGESTED_PER_FRAME {
@@ -127,6 +147,11 @@ impl App {
                 }) => {
                     renderer.set_block(wx, wy, wz, block_id);
                 }
+                // KEEP: Consumed by client DropPool + instanced drop renderer in Part 2.
+                Ok(ServerToClient::DropSpawned(_))
+                | Ok(ServerToClient::DropsUpdated(_))
+                | Ok(ServerToClient::DropsRemoved(_))
+                | Ok(ServerToClient::DropPickedUp { .. }) => {}
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }

@@ -1,7 +1,11 @@
 pub mod blocks;
+pub mod drops;
+pub mod items;
 pub mod mob;
 
 pub use blocks::*;
+pub use drops::*;
+pub use items::*;
 pub use mob::*;
 
 pub const CHUNK_SIZE: usize = 16;
