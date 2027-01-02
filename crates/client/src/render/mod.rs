@@ -110,7 +110,7 @@ impl GpuTimer {
                     if timestamps.len() >= 2 && timestamps[1] >= timestamps[0] {
                         let ticks = timestamps[1] - timestamps[0];
                         let ms = ticks as f64 * queue.get_timestamp_period() as f64 * 1e-6;
-                        if ms.is_finite() && ms >= 0.0 && ms < 1000.0 {
+                        if ms.is_finite() && (0.0..1000.0).contains(&ms) {
                             self.smoothed_ms = Some(match self.smoothed_ms {
                                 Some(prev) => prev * 0.85 + ms * 0.15,
                                 None => ms,
@@ -801,17 +801,9 @@ impl Renderer {
             }
         }
 
-        if record_timestamps {
-            if let Some(timer) = self.gpu_timer.as_ref() {
-                encoder.resolve_query_set(&timer.query_set, 0..2, &timer.resolve_buffer, 0);
-                encoder.copy_buffer_to_buffer(
-                    &timer.resolve_buffer,
-                    0,
-                    &timer.readback_buffer,
-                    0,
-                    16,
-                );
-            }
+        if record_timestamps && let Some(timer) = self.gpu_timer.as_ref() {
+            encoder.resolve_query_set(&timer.query_set, 0..2, &timer.resolve_buffer, 0);
+            encoder.copy_buffer_to_buffer(&timer.resolve_buffer, 0, &timer.readback_buffer, 0, 16);
         }
 
         self.last_visible_chunks = visible.len();
@@ -833,10 +825,8 @@ impl Renderer {
         self.queue
             .submit(ui_cmds.into_iter().chain(std::iter::once(encoder.finish())));
 
-        if record_timestamps {
-            if let Some(timer) = self.gpu_timer.as_mut() {
-                timer.begin_readback();
-            }
+        if record_timestamps && let Some(timer) = self.gpu_timer.as_mut() {
+            timer.begin_readback();
         }
 
         output.present();

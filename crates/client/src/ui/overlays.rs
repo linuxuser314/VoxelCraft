@@ -16,18 +16,10 @@ pub use super::debug_overlay::draw_debug_overlay;
 pub use super::inventory_screen::{draw_crafting_table_overlay, draw_inventory_overlay};
 pub use super::pause::draw_pause_overlay;
 
+#[derive(Default)]
 pub struct OverlayActions {
     pub resume_game: bool,
     pub quit_game: bool,
-}
-
-impl Default for OverlayActions {
-    fn default() -> Self {
-        Self {
-            resume_game: false,
-            quit_game: false,
-        }
-    }
 }
 
 pub(super) struct DragFrameContext {
@@ -58,18 +50,18 @@ fn compute_drag_preview(
     cur: SlotStack,
     max_stack: u8,
 ) -> (u8, Vec<(ContainerSlot, SlotStack)>) {
-    if state.active_screen == ActiveScreen::Container {
-        if let Some(container) = state.container.as_ref() {
-            return preview_container_drag_distribute(
-                drag.mode,
-                cur,
-                &drag.slots,
-                &state.inventory,
-                container,
-                &state.smelting,
-                max_stack,
-            );
-        }
+    if state.active_screen == ActiveScreen::Container
+        && let Some(container) = state.container.as_ref()
+    {
+        return preview_container_drag_distribute(
+            drag.mode,
+            cur,
+            &drag.slots,
+            &state.inventory,
+            container,
+            &state.smelting,
+            max_stack,
+        );
     }
     preview_drag_distribute(
         drag.mode,
@@ -117,13 +109,13 @@ pub(super) fn begin_drag_frame(
                 };
                 suppress_clicks = true;
                 if !still_down {
-                    if let Some(finished) = state.drag_distribute.take() {
-                        if !finished.slots.is_empty() {
-                            state.pending_commands.push(UiCommand::DragDistribute {
-                                mode: finished.mode,
-                                slots: finished.slots,
-                            });
-                        }
+                    if let Some(finished) = state.drag_distribute.take()
+                        && !finished.slots.is_empty()
+                    {
+                        state.pending_commands.push(UiCommand::DragDistribute {
+                            mode: finished.mode,
+                            slots: finished.slots,
+                        });
                     }
                 } else {
                     let max_stack = state.max_stack(cur.kind);
@@ -211,12 +203,10 @@ pub(super) fn update_drag_for_slot(
         }
     }
 
-    if updated_preview {
-        if let Some(drag) = state.drag_distribute.as_ref() {
-            let (rem, preview) = compute_drag_preview(state, drag, cur, max_stack);
-            drag_ctx.preview_slots = preview;
-            drag_ctx.preview_cursor_count = Some(rem);
-        }
+    if updated_preview && let Some(drag) = state.drag_distribute.as_ref() {
+        let (rem, preview) = compute_drag_preview(state, drag, cur, max_stack);
+        drag_ctx.preview_slots = preview;
+        drag_ctx.preview_cursor_count = Some(rem);
     }
 }
 
@@ -233,15 +223,14 @@ pub(super) fn finish_container_overlay(
             DragDistributeMode::EvenSplit => drag_ctx.primary_down,
             DragDistributeMode::SingleEach => drag_ctx.secondary_down,
         };
-        if !still_down {
-            if let Some(finished) = state.drag_distribute.take() {
-                if !finished.slots.is_empty() {
-                    state.pending_commands.push(UiCommand::DragDistribute {
-                        mode: finished.mode,
-                        slots: finished.slots,
-                    });
-                }
-            }
+        if !still_down
+            && let Some(finished) = state.drag_distribute.take()
+            && !finished.slots.is_empty()
+        {
+            state.pending_commands.push(UiCommand::DragDistribute {
+                mode: finished.mode,
+                slots: finished.slots,
+            });
         }
     }
 
@@ -257,17 +246,17 @@ pub(super) fn finish_container_overlay(
                 i.pointer.interact_pos(),
             )
         });
-        if let Some(pos) = click_pos {
-            if !panel_rect.contains(pos) {
-                if primary_clicked {
-                    state
-                        .pending_commands
-                        .push(UiCommand::InventoryDropCursor { whole_stack: true });
-                } else if secondary_clicked {
-                    state
-                        .pending_commands
-                        .push(UiCommand::InventoryDropCursor { whole_stack: false });
-                }
+        if let Some(pos) = click_pos
+            && !panel_rect.contains(pos)
+        {
+            if primary_clicked {
+                state
+                    .pending_commands
+                    .push(UiCommand::InventoryDropCursor { whole_stack: true });
+            } else if secondary_clicked {
+                state
+                    .pending_commands
+                    .push(UiCommand::InventoryDropCursor { whole_stack: false });
             }
         }
     }
@@ -275,49 +264,49 @@ pub(super) fn finish_container_overlay(
     // Floating cursor stack painted above all panels at the mouse pointer.
     if let Some(cursor_stack) = state.inventory.cursor() {
         let display_count = drag_ctx.preview_cursor_count.unwrap_or(cursor_stack.count);
-        if display_count > 0 {
-            if let Some(pointer_pos) = ctx.input(|i| i.pointer.hover_pos()) {
-                let painter =
-                    ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voxel_cursor_stack")));
-                let rect = Rect::from_center_size(pointer_pos, Vec2::splat(38.0));
-                draw_slot_stack(
-                    &painter,
-                    rect,
-                    SlotStack {
-                        kind: cursor_stack.kind,
-                        count: display_count,
-                    },
-                    &state.icons,
-                    255,
-                );
-            }
-        }
-    } else if let Some((kind, count)) = hovered_tooltip {
-        if let Some(pointer_pos) = ctx.input(|i| i.pointer.hover_pos()) {
+        if display_count > 0
+            && let Some(pointer_pos) = ctx.input(|i| i.pointer.hover_pos())
+        {
             let painter =
-                ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voxel_slot_tooltip")));
-            let name = state.icons.display_name(kind);
-            let text = match count {
-                Some(c) => format!("{name}  (x{c})"),
-                None => name.to_owned(),
-            };
-            let font = FontId::monospace(12.0);
-            let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
-            let box_size = galley.size() + Vec2::new(12.0, 8.0);
-            let tip_rect = Rect::from_min_size(pointer_pos + Vec2::new(14.0, -24.0), box_size);
-            painter.rect(
-                tip_rect,
-                CornerRadius::same(2),
-                Color32::from_rgba_unmultiplied(16, 12, 26, 232),
-                Stroke::new(1.5_f32, Color32::from_rgb(94, 58, 168)),
-                StrokeKind::Inside,
-            );
-            painter.galley(
-                Pos2::new(tip_rect.left() + 6.0, tip_rect.top() + 4.0),
-                galley,
-                Color32::WHITE,
+                ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voxel_cursor_stack")));
+            let rect = Rect::from_center_size(pointer_pos, Vec2::splat(38.0));
+            draw_slot_stack(
+                &painter,
+                rect,
+                SlotStack {
+                    kind: cursor_stack.kind,
+                    count: display_count,
+                },
+                &state.icons,
+                255,
             );
         }
+    } else if let Some((kind, count)) = hovered_tooltip
+        && let Some(pointer_pos) = ctx.input(|i| i.pointer.hover_pos())
+    {
+        let painter =
+            ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voxel_slot_tooltip")));
+        let name = state.icons.display_name(kind);
+        let text = match count {
+            Some(c) => format!("{name}  (x{c})"),
+            None => name.to_owned(),
+        };
+        let font = FontId::monospace(12.0);
+        let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+        let box_size = galley.size() + Vec2::new(12.0, 8.0);
+        let tip_rect = Rect::from_min_size(pointer_pos + Vec2::new(14.0, -24.0), box_size);
+        painter.rect(
+            tip_rect,
+            CornerRadius::same(2),
+            Color32::from_rgba_unmultiplied(16, 12, 26, 232),
+            Stroke::new(1.5_f32, Color32::from_rgb(94, 58, 168)),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            Pos2::new(tip_rect.left() + 6.0, tip_rect.top() + 4.0),
+            galley,
+            Color32::WHITE,
+        );
     }
 }
 
@@ -418,13 +407,13 @@ fn handle_interactive_slot(
         if let Some(s) = display_stack {
             *hovered_tooltip = Some((s.kind, Some(s.count)));
         }
-        if !drag_ctx.suppress_clicks {
-            if let Some(hb_slot) = hotbar_swap_key {
-                state.pending_commands.push(UiCommand::InventoryClick {
-                    slot: slot_idx,
-                    action: SlotClickAction::SwapHotbar(hb_slot),
-                });
-            }
+        if !drag_ctx.suppress_clicks
+            && let Some(hb_slot) = hotbar_swap_key
+        {
+            state.pending_commands.push(UiCommand::InventoryClick {
+                slot: slot_idx,
+                action: SlotClickAction::SwapHotbar(hb_slot),
+            });
         }
     }
 

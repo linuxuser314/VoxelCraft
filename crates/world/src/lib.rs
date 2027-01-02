@@ -117,11 +117,11 @@ impl World {
 
     pub fn insert_chunk(&mut self, data: ChunkData) {
         let pos = data.pos;
-        if let Some(&existing) = self.chunk_map.get(&pos) {
-            if existing != AIR_CHUNK {
-                self.chunks[existing as usize] = data;
-                return;
-            }
+        if let Some(&existing) = self.chunk_map.get(&pos)
+            && existing != AIR_CHUNK
+        {
+            self.chunks[existing as usize] = data;
+            return;
         }
         let idx = self.chunks.len() as u32;
         self.chunks.push(data);
@@ -129,10 +129,10 @@ impl World {
     }
 
     pub fn mark_air_chunk(&mut self, pos: ChunkPos) {
-        if let Some(&existing) = self.chunk_map.get(&pos) {
-            if existing != AIR_CHUNK {
-                self.remove_chunk_data(existing as usize);
-            }
+        if let Some(&existing) = self.chunk_map.get(&pos)
+            && existing != AIR_CHUNK
+        {
+            self.remove_chunk_data(existing as usize);
         }
         self.chunk_map.insert(pos, AIR_CHUNK);
     }
@@ -222,10 +222,10 @@ impl World {
     /// O(1) dense removal using `swap_remove`.
     pub fn unload_chunk(&mut self, pos: ChunkPos) {
         self.loaded_columns.remove(&(pos.x, pos.z));
-        if let Some(idx) = self.chunk_map.remove(&pos) {
-            if idx != AIR_CHUNK {
-                self.remove_chunk_data(idx as usize);
-            }
+        if let Some(idx) = self.chunk_map.remove(&pos)
+            && idx != AIR_CHUNK
+        {
+            self.remove_chunk_data(idx as usize);
         }
     }
 

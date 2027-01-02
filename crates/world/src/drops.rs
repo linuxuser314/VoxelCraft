@@ -533,11 +533,11 @@ impl DropPool {
             }
 
             // If buried inside a newly placed solid block, pop gently upward out of it.
-            if let VoxelSample::Loaded(id_here) = sample_here {
-                if is_block_solid(id_here) {
-                    self.entities[i].pos.y = prev_pos.y.floor() + 1.0 + DROP_HALF_EXTENT;
-                    self.entities[i].vel.y = self.entities[i].vel.y.max(1.5);
-                }
+            if let VoxelSample::Loaded(id_here) = sample_here
+                && is_block_solid(id_here)
+            {
+                self.entities[i].pos.y = prev_pos.y.floor() + 1.0 + DROP_HALF_EXTENT;
+                self.entities[i].vel.y = self.entities[i].vel.y.max(1.5);
             }
 
             // Axis-separated movement (Y, then X, then Z)
@@ -734,10 +734,10 @@ impl DropPool {
     }
 
     fn replace_index_in_chunk(&mut self, chunk: ChunkPos, old_idx: u32, new_idx: u32) {
-        if let Some(bucket) = self.by_chunk.get_mut(&chunk) {
-            if let Some(slot) = bucket.iter_mut().find(|v| **v == old_idx) {
-                *slot = new_idx;
-            }
+        if let Some(bucket) = self.by_chunk.get_mut(&chunk)
+            && let Some(slot) = bucket.iter_mut().find(|v| **v == old_idx)
+        {
+            *slot = new_idx;
         }
     }
 }

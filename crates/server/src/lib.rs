@@ -376,10 +376,10 @@ impl ServerState {
             // Spawn block drops & ore XP only in Survival (Creative breaks silently).
             if game_mode == GameMode::Survival {
                 let drop = self.drop_table.get(existing);
-                if let Some(kind) = drop.kind {
-                    if drop.count > 0 {
-                        self.spawn_drop_pop(kind, center, drop.count, tx);
-                    }
+                if let Some(kind) = drop.kind
+                    && drop.count > 0
+                {
+                    self.spawn_drop_pop(kind, center, drop.count, tx);
                 }
                 if drop.xp > 0 {
                     self.spawn_drop_pop(DropKind::Xp, center, drop.xp, tx);
@@ -440,10 +440,10 @@ impl ServerState {
             let _ = tx.send(ServerToClient::BlockChanged { pos, block_id });
             self.drops.wake_near_block(wx, wy, wz);
 
-            if game_mode == GameMode::Survival {
-                if let Some(delta) = self.inventory.consume_selected_block(block_id) {
-                    self.send_inventory_delta(vec![delta], None, tx);
-                }
+            if game_mode == GameMode::Survival
+                && let Some(delta) = self.inventory.consume_selected_block(block_id)
+            {
+                self.send_inventory_delta(vec![delta], None, tx);
             }
         }
     }

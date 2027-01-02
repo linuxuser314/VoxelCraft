@@ -394,13 +394,12 @@ impl ServerState {
         self.crafting.reset_to_2x2();
 
         let mut transient_overflow = Vec::new();
-        if let Some(open) = self.open_container.take() {
-            if let OpenContainer::Transient { mut data, .. } = open {
-                let (ovf, cont_deltas, _) =
-                    data.clear_into_inventory(&mut self.inventory, &self.items);
-                transient_overflow = ovf;
-                deltas.extend(cont_deltas);
-            }
+        if let Some(open) = self.open_container.take()
+            && let OpenContainer::Transient { mut data, .. } = open
+        {
+            let (ovf, cont_deltas, _) = data.clear_into_inventory(&mut self.inventory, &self.items);
+            transient_overflow = ovf;
+            deltas.extend(cont_deltas);
         }
 
         if let Some((kind, count)) = cursor_overflow {

@@ -262,14 +262,15 @@ impl CraftingGrid {
                 }
             }
             SlotClickAction::Middle => {
-                if mode == GameMode::Creative && prev_cursor.is_none() {
-                    if let Some(slot_stack) = prev_slot {
-                        let max = slot_stack.kind.max_stack(items);
-                        inventory.set_cursor(Some(SlotStack {
-                            kind: slot_stack.kind,
-                            count: max,
-                        }));
-                    }
+                if mode == GameMode::Creative
+                    && prev_cursor.is_none()
+                    && let Some(slot_stack) = prev_slot
+                {
+                    let max = slot_stack.kind.max_stack(items);
+                    inventory.set_cursor(Some(SlotStack {
+                        kind: slot_stack.kind,
+                        count: max,
+                    }));
                 }
             }
             SlotClickAction::SwapHotbar(hotbar_idx) => {
@@ -373,13 +374,14 @@ impl CraftingGrid {
             }
             SlotClickAction::SwapHotbar(hotbar_idx) => {
                 let hb = hotbar_idx as usize;
-                if hb < HOTBAR_SLOTS && inventory.slot(hb).is_none() {
-                    if let Some(delta) = inventory.set_slot(hb, Some(initial_out)) {
-                        self.consume_one_craft(recipes);
-                        res.inventory_deltas.push(delta);
-                        res.inventory_changed = true;
-                        res.crafting_changed = true;
-                    }
+                if hb < HOTBAR_SLOTS
+                    && inventory.slot(hb).is_none()
+                    && let Some(delta) = inventory.set_slot(hb, Some(initial_out))
+                {
+                    self.consume_one_craft(recipes);
+                    res.inventory_deltas.push(delta);
+                    res.inventory_changed = true;
+                    res.crafting_changed = true;
                 }
             }
             SlotClickAction::Middle => {

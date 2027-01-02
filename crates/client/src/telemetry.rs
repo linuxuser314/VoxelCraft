@@ -140,15 +140,14 @@ impl TelemetryTracker {
         self.rss_bytes = process_rss_bytes();
         let wall_secs = elapsed.as_secs_f64();
         if let Some(cur_cpu) = process_cpu_seconds() {
-            if let Some(prev_cpu) = self.last_cpu_secs {
-                if wall_secs > 0.0 {
-                    let delta_cpu = (cur_cpu - prev_cpu).max(0.0);
-                    let cores_used = (delta_cpu / wall_secs) as f32;
-                    let sys_pct =
-                        (cores_used / self.cpu_core_count as f32 * 100.0).clamp(0.0, 100.0);
-                    self.cpu_cores_used = Some(cores_used);
-                    self.cpu_system_pct = Some(sys_pct);
-                }
+            if let Some(prev_cpu) = self.last_cpu_secs
+                && wall_secs > 0.0
+            {
+                let delta_cpu = (cur_cpu - prev_cpu).max(0.0);
+                let cores_used = (delta_cpu / wall_secs) as f32;
+                let sys_pct = (cores_used / self.cpu_core_count as f32 * 100.0).clamp(0.0, 100.0);
+                self.cpu_cores_used = Some(cores_used);
+                self.cpu_system_pct = Some(sys_pct);
             }
             self.last_cpu_secs = Some(cur_cpu);
         }

@@ -171,10 +171,8 @@ impl BlockInteractor {
                     self.place_cooldown = 0.0;
                 }
             }
-            MouseButton::Middle => {
-                if pressed {
-                    self.middle_just_pressed = true;
-                }
+            MouseButton::Middle if pressed => {
+                self.middle_just_pressed = true;
             }
             _ => {}
         }
@@ -233,12 +231,10 @@ impl BlockInteractor {
         let mut actions = Vec::new();
 
         // 1. Middle-click pick into active hotbar slot
-        if middle_pressed {
-            if let Some(hit) = self.current_target {
-                actions.push(InteractionAction::PickBlock {
-                    block_id: hit.block_id,
-                });
-            }
+        if middle_pressed && let Some(hit) = self.current_target {
+            actions.push(InteractionAction::PickBlock {
+                block_id: hit.block_id,
+            });
         }
 
         // 2. Left-click break / hold-to-mine
@@ -288,22 +284,20 @@ impl BlockInteractor {
 
         // 3. Right-click: interact with interactable blocks (unless sneaking), else place block.
         let want_right = self.right_held || right_pressed;
-        if want_right {
-            if let Some(hit) = self.current_target {
-                let interactable = registry.get(hit.block_id).interact != BlockInteraction::None;
-                if interactable && !sneaking {
-                    // WHY: Only fire on initial press so holding RMB doesn't spam open requests.
-                    if right_pressed {
-                        actions.push(InteractionAction::InteractBlock { pos: hit.pos });
-                        self.place_cooldown = PLACE_REPEAT_COOLDOWN;
-                    }
-                } else if active_block_id != BLOCK_AIR
-                    && hit.normal != [0, 0, 0]
-                    && (right_pressed || self.place_cooldown <= 0.0)
-                {
-                    actions.push(InteractionAction::PlaceBlock { pos: hit.place_pos });
+        if want_right && let Some(hit) = self.current_target {
+            let interactable = registry.get(hit.block_id).interact != BlockInteraction::None;
+            if interactable && !sneaking {
+                // WHY: Only fire on initial press so holding RMB doesn't spam open requests.
+                if right_pressed {
+                    actions.push(InteractionAction::InteractBlock { pos: hit.pos });
                     self.place_cooldown = PLACE_REPEAT_COOLDOWN;
                 }
+            } else if active_block_id != BLOCK_AIR
+                && hit.normal != [0, 0, 0]
+                && (right_pressed || self.place_cooldown <= 0.0)
+            {
+                actions.push(InteractionAction::PlaceBlock { pos: hit.place_pos });
+                self.place_cooldown = PLACE_REPEAT_COOLDOWN;
             }
         }
 

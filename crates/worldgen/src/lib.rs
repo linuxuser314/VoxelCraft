@@ -36,7 +36,7 @@ fn showcase_tower_base_y(seed: u32) -> i32 {
 /// Evaluates terrain, strata, ores, caves, ravines, haloed borderless trees,
 /// and the `(0, 0)` showcase tower with zero cross-chunk state.
 pub fn block_at(world_x: i32, world_y: i32, world_z: i32, seed: u32) -> u8 {
-    if world_y < 0 || world_y >= WORLD_HEIGHT {
+    if !(0..WORLD_HEIGHT).contains(&world_y) {
         return BLOCK_AIR;
     }
 
@@ -69,13 +69,13 @@ pub fn block_at(world_x: i32, world_y: i32, world_z: i32, seed: u32) -> u8 {
     let mut leaf_hit: Option<u8> = None;
     for gz in min_gz..=max_gz {
         for gx in min_gx..=max_gx {
-            if let Some(tree) = tree_in_cell(gx, gz, seed) {
-                if let Some(tb) = tree.sample(world_x, world_y, world_z) {
-                    if TreeInstance::is_log(tb) {
-                        return tb;
-                    }
-                    leaf_hit = Some(tb);
+            if let Some(tree) = tree_in_cell(gx, gz, seed)
+                && let Some(tb) = tree.sample(world_x, world_y, world_z)
+            {
+                if TreeInstance::is_log(tb) {
+                    return tb;
                 }
+                leaf_hit = Some(tb);
             }
         }
     }
@@ -117,17 +117,16 @@ pub fn generate_column(cx: i32, cz: i32, seed: u32) -> Vec<(ChunkPos, Option<Chu
     let mut trees = Vec::new();
     for gz in min_gz..=max_gz {
         for gx in min_gx..=max_gx {
-            if let Some(tree) = tree_in_cell(gx, gz, seed) {
-                if tree.max_x >= base_x
-                    && tree.min_x < base_x + CHUNK_SIZE as i32
-                    && tree.max_z >= base_z
-                    && tree.min_z < base_z + CHUNK_SIZE as i32
-                {
-                    if tree.max_y + 1 > column_top {
-                        column_top = tree.max_y + 1;
-                    }
-                    trees.push(tree);
+            if let Some(tree) = tree_in_cell(gx, gz, seed)
+                && tree.max_x >= base_x
+                && tree.min_x < base_x + CHUNK_SIZE as i32
+                && tree.max_z >= base_z
+                && tree.min_z < base_z + CHUNK_SIZE as i32
+            {
+                if tree.max_y + 1 > column_top {
+                    column_top = tree.max_y + 1;
                 }
+                trees.push(tree);
             }
         }
     }

@@ -67,10 +67,10 @@ const DIAMOND_PAL: TierPalette = TierPalette {
 
 /// Dispatches food, crop items, 30 tiered tools/weapons, 20 armor pieces, and 5 utility tools.
 pub fn generate(filename: &str) -> Option<Canvas> {
-    if let Some(stem) = filename.strip_suffix(".png") {
-        if let Some(canvas) = try_tiered_equipment(stem) {
-            return Some(canvas);
-        }
+    if let Some(stem) = filename.strip_suffix(".png")
+        && let Some(canvas) = try_tiered_equipment(stem)
+    {
+        return Some(canvas);
     }
 
     let canvas = match filename {

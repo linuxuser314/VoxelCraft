@@ -72,13 +72,14 @@ impl ContainerData {
             if !self.kind.can_accept_in_slot(idx, src.kind, smelting) {
                 continue;
             }
-            if let Some(dst) = self.slots[idx].as_mut() {
-                if dst.kind == src.kind && dst.count < max_stack {
-                    let add = remaining.min(max_stack - dst.count);
-                    dst.count += add;
-                    remaining -= add;
-                    res.container_changed = true;
-                }
+            if let Some(dst) = self.slots[idx].as_mut()
+                && dst.kind == src.kind
+                && dst.count < max_stack
+            {
+                let add = remaining.min(max_stack - dst.count);
+                dst.count += add;
+                remaining -= add;
+                res.container_changed = true;
             }
         }
 

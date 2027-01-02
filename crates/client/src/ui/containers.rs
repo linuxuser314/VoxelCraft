@@ -173,29 +173,29 @@ impl ContainerDrawCtx<'_> {
             &self.state.icons,
         );
 
-        if display_stack.is_none() {
-            if let Some(hint) = empty_hint {
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    hint,
-                    FontId::monospace(8.5),
-                    Color32::from_rgb(92, 92, 98),
-                );
-            }
+        if display_stack.is_none()
+            && let Some(hint) = empty_hint
+        {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                hint,
+                FontId::monospace(8.5),
+                Color32::from_rgb(92, 92, 98),
+            );
         }
 
         if resp.hovered() {
             if let Some(s) = display_stack {
                 *self.hovered_tooltip = Some((s.kind, Some(s.count)));
             }
-            if !self.drag_ctx.suppress_clicks {
-                if let Some(hb_slot) = self.hotbar_swap_key {
-                    self.state.pending_commands.push(UiCommand::ContainerClick {
-                        slot: idx_u8,
-                        action: SlotClickAction::SwapHotbar(hb_slot),
-                    });
-                }
+            if !self.drag_ctx.suppress_clicks
+                && let Some(hb_slot) = self.hotbar_swap_key
+            {
+                self.state.pending_commands.push(UiCommand::ContainerClick {
+                    slot: idx_u8,
+                    action: SlotClickAction::SwapHotbar(hb_slot),
+                });
             }
         }
 

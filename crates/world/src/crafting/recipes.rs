@@ -148,10 +148,7 @@ impl RecipeRegistry {
                 )
             });
             let parsed: RawRecipesFile = serde_json::from_str(&raw).unwrap_or_else(|e| {
-                panic!(
-                    "Failed to parse recipe JSON '{}': {e}",
-                    file_path.display()
-                )
+                panic!("Failed to parse recipe JSON '{}': {e}", file_path.display())
             });
             parsed_files.push((file_path, parsed));
         }
@@ -310,7 +307,7 @@ impl RecipeRegistry {
         height: usize,
         slots: &[Option<SlotStack>],
     ) -> Option<&Recipe> {
-        debug_assert!(width >= 1 && width <= 3 && height >= 1 && height <= 3);
+        debug_assert!((1..=3).contains(&width) && (1..=3).contains(&height));
         let active_len = (width * height).min(slots.len());
 
         let mut min_r = height;
@@ -323,15 +320,15 @@ impl RecipeRegistry {
         for r in 0..height {
             for c in 0..width {
                 let idx = r * width + c;
-                if idx < active_len {
-                    if let Some(stack) = slots[idx] {
-                        min_r = min_r.min(r);
-                        max_r = max_r.max(r);
-                        min_c = min_c.min(c);
-                        max_c = max_c.max(c);
-                        present[present_len] = stack.kind;
-                        present_len += 1;
-                    }
+                if idx < active_len
+                    && let Some(stack) = slots[idx]
+                {
+                    min_r = min_r.min(r);
+                    max_r = max_r.max(r);
+                    min_c = min_c.min(c);
+                    max_c = max_c.max(c);
+                    present[present_len] = stack.kind;
+                    present_len += 1;
                 }
             }
         }

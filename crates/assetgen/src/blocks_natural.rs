@@ -458,10 +458,10 @@ fn raw_ore_block(base: Rgb, hi: Rgb, crevice: Rgb, accent: Option<Rgb>, seed: u6
         if w > 2 {
             c.set_rgb(x0 + 2, y0 + 1, hi.shift(-8));
         }
-        if let Some(patina) = accent {
-            if rng.chance(2, 3) {
-                c.set_rgb(x0 + w - 1, y0 + h - 1, patina);
-            }
+        if let Some(patina) = accent
+            && rng.chance(2, 3)
+        {
+            c.set_rgb(x0 + w - 1, y0 + h - 1, patina);
         }
     }
     c

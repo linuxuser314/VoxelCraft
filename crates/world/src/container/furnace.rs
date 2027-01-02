@@ -93,22 +93,22 @@ impl FurnaceState {
 
         // Ignite next fuel item if unlit and there is a valid smeltable item with output room.
         if self.burn_remaining == 0 {
-            if active_recipe.is_some() {
-                if let Some(fuel_stack) = slots[FURNACE_SLOT_FUEL] {
-                    let burn_ticks = smelting.fuel_ticks(fuel_stack.kind);
-                    if burn_ticks > 0 {
-                        self.burn_remaining = burn_ticks;
-                        self.burn_total = burn_ticks;
-                        if fuel_stack.count == 1 {
-                            slots[FURNACE_SLOT_FUEL] = smelting
-                                .fuel_remainder(fuel_stack.kind)
-                                .map(|kind| SlotStack { kind, count: 1 });
-                        } else {
-                            slots[FURNACE_SLOT_FUEL] =
-                                SlotStack::new(fuel_stack.kind, fuel_stack.count - 1);
-                        }
-                        slots_changed = true;
+            if active_recipe.is_some()
+                && let Some(fuel_stack) = slots[FURNACE_SLOT_FUEL]
+            {
+                let burn_ticks = smelting.fuel_ticks(fuel_stack.kind);
+                if burn_ticks > 0 {
+                    self.burn_remaining = burn_ticks;
+                    self.burn_total = burn_ticks;
+                    if fuel_stack.count == 1 {
+                        slots[FURNACE_SLOT_FUEL] = smelting
+                            .fuel_remainder(fuel_stack.kind)
+                            .map(|kind| SlotStack { kind, count: 1 });
+                    } else {
+                        slots[FURNACE_SLOT_FUEL] =
+                            SlotStack::new(fuel_stack.kind, fuel_stack.count - 1);
                     }
+                    slots_changed = true;
                 }
             }
             if self.burn_remaining == 0 {

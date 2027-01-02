@@ -460,13 +460,13 @@ fn handle_crafting_input_slot(
         if let Some(s) = display_stack {
             *hovered_tooltip = Some((s.kind, Some(s.count)));
         }
-        if !drag_ctx.suppress_clicks {
-            if let Some(hb_slot) = hotbar_swap_key {
-                state.pending_commands.push(UiCommand::CraftingClickInput {
-                    slot: slot_idx,
-                    action: SlotClickAction::SwapHotbar(hb_slot),
-                });
-            }
+        if !drag_ctx.suppress_clicks
+            && let Some(hb_slot) = hotbar_swap_key
+        {
+            state.pending_commands.push(UiCommand::CraftingClickInput {
+                slot: slot_idx,
+                action: SlotClickAction::SwapHotbar(hb_slot),
+            });
         }
     }
 
@@ -513,12 +513,10 @@ fn handle_crafting_output_slot(
         if let Some(s) = output {
             *hovered_tooltip = Some((s.kind, Some(s.count)));
         }
-        if !suppress_clicks {
-            if let Some(hb_slot) = hotbar_swap_key {
-                state.pending_commands.push(UiCommand::CraftingClickOutput {
-                    action: SlotClickAction::SwapHotbar(hb_slot),
-                });
-            }
+        if !suppress_clicks && let Some(hb_slot) = hotbar_swap_key {
+            state.pending_commands.push(UiCommand::CraftingClickOutput {
+                action: SlotClickAction::SwapHotbar(hb_slot),
+            });
         }
     }
 

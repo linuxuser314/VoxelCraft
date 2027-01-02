@@ -481,10 +481,10 @@ impl ApplicationHandler for App {
         _device_id: DeviceId,
         event: DeviceEvent,
     ) {
-        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if let Some((mdx, mdy)) = self.ui.filter_mouse_motion(dx, dy) {
-                self.player.handle_mouse_delta(mdx, mdy);
-            }
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some((mdx, mdy)) = self.ui.filter_mouse_motion(dx, dy)
+        {
+            self.player.handle_mouse_delta(mdx, mdy);
         }
     }
 }

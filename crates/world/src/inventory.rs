@@ -360,17 +360,18 @@ impl PlayerInventory {
             if remaining == 0 {
                 break;
             }
-            if let Some(stack) = self.slots[idx].as_mut() {
-                if stack.kind == kind && stack.count < max_stack {
-                    let space = (max_stack - stack.count) as u16;
-                    let add = remaining.min(space) as u8;
-                    stack.count += add;
-                    remaining -= add as u16;
-                    deltas.push(SlotDelta {
-                        slot: idx as u8,
-                        stack: Some(*stack),
-                    });
-                }
+            if let Some(stack) = self.slots[idx].as_mut()
+                && stack.kind == kind
+                && stack.count < max_stack
+            {
+                let space = (max_stack - stack.count) as u16;
+                let add = remaining.min(space) as u8;
+                stack.count += add;
+                remaining -= add as u16;
+                deltas.push(SlotDelta {
+                    slot: idx as u8,
+                    stack: Some(*stack),
+                });
             }
         }
 
@@ -536,16 +537,17 @@ impl PlayerInventory {
                         if remaining == 0 {
                             break;
                         }
-                        if let Some(dst) = self.slots[dst_idx].as_mut() {
-                            if dst.kind == src.kind && dst.count < max {
-                                let add = remaining.min(max - dst.count);
-                                dst.count += add;
-                                remaining -= add;
-                                deltas.push(SlotDelta {
-                                    slot: dst_idx as u8,
-                                    stack: Some(*dst),
-                                });
-                            }
+                        if let Some(dst) = self.slots[dst_idx].as_mut()
+                            && dst.kind == src.kind
+                            && dst.count < max
+                        {
+                            let add = remaining.min(max - dst.count);
+                            dst.count += add;
+                            remaining -= add;
+                            deltas.push(SlotDelta {
+                                slot: dst_idx as u8,
+                                stack: Some(*dst),
+                            });
                         }
                     }
 
@@ -581,14 +583,15 @@ impl PlayerInventory {
             }
             SlotClickAction::Middle => {
                 // Creative middle-click clones a full stack of the clicked slot onto an empty cursor.
-                if mode == GameMode::Creative && self.cursor.is_none() {
-                    if let Some(slot_stack) = self.slots[idx] {
-                        let max = slot_stack.kind.max_stack(items);
-                        self.cursor = Some(SlotStack {
-                            kind: slot_stack.kind,
-                            count: max,
-                        });
-                    }
+                if mode == GameMode::Creative
+                    && self.cursor.is_none()
+                    && let Some(slot_stack) = self.slots[idx]
+                {
+                    let max = slot_stack.kind.max_stack(items);
+                    self.cursor = Some(SlotStack {
+                        kind: slot_stack.kind,
+                        count: max,
+                    });
                 }
             }
             SlotClickAction::SwapHotbar(hotbar_idx) => {

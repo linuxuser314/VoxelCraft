@@ -313,25 +313,27 @@ impl ContainerData {
                 }
                 SlotClickAction::SwapHotbar(hotbar_idx) => {
                     let hb = hotbar_idx as usize;
-                    if hb < HOTBAR_SLOTS && inventory.slot(hb).is_none() {
-                        if let Some(out) = prev_slot {
-                            self.slots[idx] = None;
-                            if let Some(delta) = inventory.set_slot(hb, Some(out)) {
-                                res.inventory_deltas.push(delta);
-                                res.inventory_changed = true;
-                                took_from_output = true;
-                            }
+                    if hb < HOTBAR_SLOTS
+                        && inventory.slot(hb).is_none()
+                        && let Some(out) = prev_slot
+                    {
+                        self.slots[idx] = None;
+                        if let Some(delta) = inventory.set_slot(hb, Some(out)) {
+                            res.inventory_deltas.push(delta);
+                            res.inventory_changed = true;
+                            took_from_output = true;
                         }
                     }
                 }
                 SlotClickAction::Middle => {
-                    if mode == GameMode::Creative && prev_cursor.is_none() {
-                        if let Some(out) = prev_slot {
-                            inventory.set_cursor(Some(SlotStack {
-                                kind: out.kind,
-                                count: out.kind.max_stack(items),
-                            }));
-                        }
+                    if mode == GameMode::Creative
+                        && prev_cursor.is_none()
+                        && let Some(out) = prev_slot
+                    {
+                        inventory.set_cursor(Some(SlotStack {
+                            kind: out.kind,
+                            count: out.kind.max_stack(items),
+                        }));
                     }
                 }
             }
@@ -414,21 +416,22 @@ impl ContainerData {
                     }
                 }
                 SlotClickAction::Middle => {
-                    if mode == GameMode::Creative && prev_cursor.is_none() {
-                        if let Some(slot_stack) = prev_slot {
-                            let max = slot_stack.kind.max_stack(items);
-                            inventory.set_cursor(Some(SlotStack {
-                                kind: slot_stack.kind,
-                                count: max,
-                            }));
-                        }
+                    if mode == GameMode::Creative
+                        && prev_cursor.is_none()
+                        && let Some(slot_stack) = prev_slot
+                    {
+                        let max = slot_stack.kind.max_stack(items);
+                        inventory.set_cursor(Some(SlotStack {
+                            kind: slot_stack.kind,
+                            count: max,
+                        }));
                     }
                 }
                 SlotClickAction::SwapHotbar(hotbar_idx) => {
                     let hb = hotbar_idx as usize;
                     if hb < HOTBAR_SLOTS {
                         let hb_stack = inventory.slot(hb);
-                        let allowed = hb_stack.map_or(true, |s| can_place(s.kind));
+                        let allowed = hb_stack.is_none_or(|s| can_place(s.kind));
                         if allowed && hb_stack != prev_slot {
                             self.slots[idx] = hb_stack;
                             if let Some(delta) = inventory.set_slot(hb, prev_slot) {

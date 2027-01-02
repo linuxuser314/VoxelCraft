@@ -98,15 +98,15 @@ impl PlayerController {
             self.pressed_keys.insert(key);
             if key == KeyCode::Space && !repeat && self.mode == GameMode::Creative {
                 let now = Instant::now();
-                if let Some(prev) = self.last_space_tap {
-                    if now.duration_since(prev) <= DOUBLE_TAP_WINDOW {
-                        self.body.flying = !self.body.flying;
-                        if self.body.flying && self.body.vel.y < 0.0 {
-                            self.body.vel.y = 0.0;
-                        }
-                        self.last_space_tap = None;
-                        return;
+                if let Some(prev) = self.last_space_tap
+                    && now.duration_since(prev) <= DOUBLE_TAP_WINDOW
+                {
+                    self.body.flying = !self.body.flying;
+                    if self.body.flying && self.body.vel.y < 0.0 {
+                        self.body.vel.y = 0.0;
                     }
+                    self.last_space_tap = None;
+                    return;
                 }
                 self.last_space_tap = Some(now);
             }

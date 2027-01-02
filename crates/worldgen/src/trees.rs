@@ -209,7 +209,7 @@ pub(super) fn tree_in_cell(gx: i32, gz: i32, seed: u32) -> Option<TreeInstance> 
 
     // Mix species regionally with per-tree variation so oak, birch, and 1x1 + 2x2 spruce blend naturally.
     let forest_temp = fbm_2d(ax, az, 0.0035, 2, seed.wrapping_add(1217));
-    let species_roll = ((h >> 16) % 100) as u32;
+    let species_roll = (h >> 16) % 100;
     let kind = if forest_temp < 0.44 {
         // Cooler spruce-heavy mix
         if species_roll < 26 {

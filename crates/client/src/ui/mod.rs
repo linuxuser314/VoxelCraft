@@ -386,60 +386,61 @@ impl UiOverlay {
 
                 match self.state.active_screen {
                     ActiveScreen::None => {
-                        if let Some(code) = code {
-                            if pressed && !repeat {
-                                match code {
-                                    KeyCode::F3 => {
-                                        self.state.debug_open = !self.state.debug_open;
-                                        // Keep held movement keys active when toggling F3 mid-flight.
-                                        return InputTarget::Game;
-                                    }
-                                    KeyCode::Escape => {
-                                        self.open_screen(ActiveScreen::Pause, window);
-                                        return InputTarget::Ui;
-                                    }
-                                    KeyCode::KeyE => {
-                                        // WHY: Spectator mode cannot mutate inventory or catalog.
-                                        if self.state.game_mode != GameMode::Spectator {
-                                            self.open_screen(ActiveScreen::Inventory, window);
-                                            return InputTarget::Ui;
-                                        }
-                                    }
-                                    KeyCode::KeyQ => {
-                                        if self.state.game_mode != GameMode::Spectator {
-                                            self.state.pending_commands.push(
-                                                UiCommand::InventoryDrop {
-                                                    whole_stack: self.state.ctrl_held,
-                                                },
-                                            );
-                                        }
-                                    }
-                                    KeyCode::KeyT => {
-                                        self.open_chat("", window);
-                                        return InputTarget::Ui;
-                                    }
-                                    KeyCode::Slash => {
-                                        self.open_chat("/", window);
-                                        return InputTarget::Ui;
-                                    }
-                                    KeyCode::KeyM => {
-                                        let next = self.state.game_mode.cycle();
-                                        self.state.game_mode = next;
-                                        self.state
-                                            .pending_commands
-                                            .push(UiCommand::SetGameMode(next));
-                                    }
-                                    KeyCode::Digit1 => self.select_hotbar_slot(0),
-                                    KeyCode::Digit2 => self.select_hotbar_slot(1),
-                                    KeyCode::Digit3 => self.select_hotbar_slot(2),
-                                    KeyCode::Digit4 => self.select_hotbar_slot(3),
-                                    KeyCode::Digit5 => self.select_hotbar_slot(4),
-                                    KeyCode::Digit6 => self.select_hotbar_slot(5),
-                                    KeyCode::Digit7 => self.select_hotbar_slot(6),
-                                    KeyCode::Digit8 => self.select_hotbar_slot(7),
-                                    KeyCode::Digit9 => self.select_hotbar_slot(8),
-                                    _ => {}
+                        if let Some(code) = code
+                            && pressed
+                            && !repeat
+                        {
+                            match code {
+                                KeyCode::F3 => {
+                                    self.state.debug_open = !self.state.debug_open;
+                                    // Keep held movement keys active when toggling F3 mid-flight.
+                                    return InputTarget::Game;
                                 }
+                                KeyCode::Escape => {
+                                    self.open_screen(ActiveScreen::Pause, window);
+                                    return InputTarget::Ui;
+                                }
+                                KeyCode::KeyE => {
+                                    // WHY: Spectator mode cannot mutate inventory or catalog.
+                                    if self.state.game_mode != GameMode::Spectator {
+                                        self.open_screen(ActiveScreen::Inventory, window);
+                                        return InputTarget::Ui;
+                                    }
+                                }
+                                KeyCode::KeyQ => {
+                                    if self.state.game_mode != GameMode::Spectator {
+                                        self.state.pending_commands.push(
+                                            UiCommand::InventoryDrop {
+                                                whole_stack: self.state.ctrl_held,
+                                            },
+                                        );
+                                    }
+                                }
+                                KeyCode::KeyT => {
+                                    self.open_chat("", window);
+                                    return InputTarget::Ui;
+                                }
+                                KeyCode::Slash => {
+                                    self.open_chat("/", window);
+                                    return InputTarget::Ui;
+                                }
+                                KeyCode::KeyM => {
+                                    let next = self.state.game_mode.cycle();
+                                    self.state.game_mode = next;
+                                    self.state
+                                        .pending_commands
+                                        .push(UiCommand::SetGameMode(next));
+                                }
+                                KeyCode::Digit1 => self.select_hotbar_slot(0),
+                                KeyCode::Digit2 => self.select_hotbar_slot(1),
+                                KeyCode::Digit3 => self.select_hotbar_slot(2),
+                                KeyCode::Digit4 => self.select_hotbar_slot(3),
+                                KeyCode::Digit5 => self.select_hotbar_slot(4),
+                                KeyCode::Digit6 => self.select_hotbar_slot(5),
+                                KeyCode::Digit7 => self.select_hotbar_slot(6),
+                                KeyCode::Digit8 => self.select_hotbar_slot(7),
+                                KeyCode::Digit9 => self.select_hotbar_slot(8),
+                                _ => {}
                             }
                         }
                         InputTarget::Game
@@ -457,13 +458,13 @@ impl UiOverlay {
                             .egui
                             .as_ref()
                             .is_some_and(|e| e.ctx.wants_keyboard_input());
-                        if pressed && !repeat {
-                            if code == Some(KeyCode::Escape)
-                                || (code == Some(KeyCode::KeyE) && !typing_in_search)
-                            {
-                                self.close_inventory_and_lock(window);
-                                return InputTarget::Ui;
-                            }
+                        if pressed
+                            && !repeat
+                            && (code == Some(KeyCode::Escape)
+                                || (code == Some(KeyCode::KeyE) && !typing_in_search))
+                        {
+                            self.close_inventory_and_lock(window);
+                            return InputTarget::Ui;
                         }
                         self.forward_to_egui(window, event);
                         InputTarget::Ui

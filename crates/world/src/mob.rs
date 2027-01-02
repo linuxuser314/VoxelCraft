@@ -385,10 +385,10 @@ fn is_aabb_in_water(world: &World, aabb: Aabb) -> bool {
     for wy in y0..=y1 {
         for wz in z0..=z1 {
             for wx in x0..=x1 {
-                if let VoxelSample::Loaded(id) = world.sample_block(wx, wy, wz) {
-                    if is_block_fluid(id) {
-                        return true;
-                    }
+                if let VoxelSample::Loaded(id) = world.sample_block(wx, wy, wz)
+                    && is_block_fluid(id)
+                {
+                    return true;
                 }
             }
         }

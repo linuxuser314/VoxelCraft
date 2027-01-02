@@ -234,7 +234,7 @@ fn rock_or_ore(world_x: i32, world_y: i32, world_z: i32, deepslate: bool, seed: 
     let dy = (world_y - cy) as f32;
     let dz = (world_z - cz) as f32;
 
-    let kind_roll = ((h >> 16) % 100) as u32;
+    let kind_roll = (h >> 16) % 100;
     let (ore_stone, ore_deep, radius_sq) = if world_y >= 100 && kind_roll < 6 {
         // Rare high-elevation emerald (1-2 block pockets)
         (BLOCK_EMERALD_ORE, BLOCK_DEEPSLATE_EMERALD_ORE, 1.05)
@@ -276,7 +276,7 @@ pub(super) fn base_terrain_block(
     col: ColumnSample,
     seed: u32,
 ) -> u8 {
-    if world_y < 0 || world_y >= WORLD_HEIGHT {
+    if !(0..WORLD_HEIGHT).contains(&world_y) {
         return BLOCK_AIR;
     }
 
@@ -301,14 +301,14 @@ pub(super) fn base_terrain_block(
     }
 
     // Ravines carve down through terrain and fill with water anywhere y < SEA_LEVEL.
-    if let Some(ravine) = col.ravine {
-        if is_ravine_carved(world_x, world_y, world_z, ravine, seed) {
-            return if world_y < SEA_LEVEL {
-                BLOCK_WATER
-            } else {
-                BLOCK_AIR
-            };
-        }
+    if let Some(ravine) = col.ravine
+        && is_ravine_carved(world_x, world_y, world_z, ravine, seed)
+    {
+        return if world_y < SEA_LEVEL {
+            BLOCK_WATER
+        } else {
+            BLOCK_AIR
+        };
     }
 
     // Caves carve dry air pockets underground (never water-filled).
