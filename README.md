@@ -2,7 +2,7 @@
 
 A fast, data-driven 3D voxel sandbox and survival engine written in Rust on top of `wgpu`, `winit`, and `egui`.
 
-> **Current Status:** Active early prototype (~22k lines of Rust). Core world generation, multi-pass `wgpu` rendering, swept-AABB physics, `Survival`/`Creative`/`Spectator` modes, dropped item & XP orb entities, inventory management, and 2x2 / 3x3 crafting are playable. Mobs, damage, and Nether/End progression are in active development.
+> **Current Status:** Active early prototype (~23k lines of Rust). Core world generation, multi-pass `wgpu` rendering, swept-AABB physics, `Survival`/`Creative`/`Spectator` modes, dropped item & XP orb entities, inventory management, and 2x2 / 3x3 crafting are playable. Mobs, damage, and Nether/End progression are in active development.
 >
 > **Platform Note:** Currently developed and tested exclusively on **macOS** (Apple Silicon / Metal). Windows (DX12/Vulkan) and Linux (Vulkan/Wayland/X11) should compile via `wgpu`, though they are not yet tested.
 
@@ -67,8 +67,8 @@ Run from the repository root so the client can locate the `assets/` directory:
 - [x] Parallel procedural terrain, caves, ravines, ores, and multi-species trees
 - [x] Swept-AABB mob/player physics and `Survival` / `Creative` / `Spectator` modes
 - [x] Dropped block/item entities, procedural XP orbs, real inventory stacks, and 2x2 / 3x3 crafting
-- [ ] Furnace block entities & smelting recipes
-- [ ] Tool tiers (`wood` → `diamond`), durability, and harvest-level drop rules
+- [x] Furnace block entities & smelting recipes
+- [x] Tool tiers (`wood` → `diamond`), durability, and harvest-level drop rules
 - [ ] Survival vitals (fall damage, drowning, hunger, health regeneration, respawn)
 - [ ] Greedy meshing optimization for high render distances
 - [ ] Mobs & combat AI, Nether Fortress progression, Strongholds, and the Ender Dragon
