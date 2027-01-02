@@ -2,7 +2,7 @@
 
 A fast, data-driven 3D voxel sandbox and survival engine written in Rust on top of `wgpu`, `winit`, and `egui`.
 
-> **Current Status:** Active early prototype (~12.6k lines of Rust). Core world generation, multi-pass `wgpu` rendering, swept-AABB physics, `Survival`/`Creative`/`Spectator` modes, dropped item & XP orb entities, inventory management, and 2x2 / 3x3 crafting are playable. Furnace smelting, tool tiers, mobs, and Nether/End progression are in active development.
+> **Current Status:** Active early prototype (~22k lines of Rust). Core world generation, multi-pass `wgpu` rendering, swept-AABB physics, `Survival`/`Creative`/`Spectator` modes, dropped item & XP orb entities, inventory management, and 2x2 / 3x3 crafting are playable. Mobs, damage, and Nether/End progression are in active development.
 >
 > **Platform Note:** Currently developed and tested exclusively on **macOS** (Apple Silicon / Metal). Windows (DX12/Vulkan) and Linux (Vulkan/Wayland/X11) should compile via `wgpu`, though they are not yet tested.
 
