@@ -1,14 +1,6 @@
-#[cfg(not(target_arch = "wasm32"))]
-use image::imageops;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
-
 use super::generated_assets::{ATLAS_LAYER_COUNT, ATLAS_TILE_SIZE, atlas_layer_rgba};
 
 pub const TILE_SIZE: u32 = ATLAS_TILE_SIZE;
-// KEEP: Legacy disk-loading directories retained for optional native fallback.
-pub const TEXTURE_DIR: &str = "assets/textures/blocks";
-pub const ITEM_TEXTURE_DIR: &str = "assets/textures/items";
 
 pub struct BlockTextures {
     pub view: wgpu::TextureView,
@@ -23,19 +15,12 @@ impl BlockTextures {
         Self { view, sampler }
     }
 
-    /// Loads 16x16 PNG block textures listed by `BlockRegistry` from `assets/textures/blocks/`
-    /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
+    /// Delegates to the in-memory `assetgen::build_atlas()` upload (no disk reads after `assets/` removal).
     #[cfg(not(target_arch = "wasm32"))]
     #[allow(dead_code)]
-    pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
-        let (view, sampler) = load_texture_array(
-            device,
-            queue,
-            Path::new(TEXTURE_DIR),
-            "Block",
-            texture_files,
-        );
-        Self { view, sampler }
+    pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, _texture_files: &[String]) -> Self {
+        // WHY: `assets/` was removed; reading PNGs from disk falls back to magenta missing tiles.
+        Self::from_baked_atlas(device, queue)
     }
 }
 
@@ -45,28 +30,19 @@ pub struct ItemTextures {
 }
 
 impl ItemTextures {
-    /// Uploads the baked `.rodata` RGBA atlas into a mipmapped GPU `D2Array` with zero `std::fs` access.
+    /// Uploads the in-memory `assetgen::build_atlas()` RGBA atlas into a mipmapped GPU `D2Array`
+    /// with zero `std::fs` access.
     #[allow(dead_code)]
     pub fn from_baked_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let (view, sampler) = upload_baked_texture_array(device, queue, "Item");
         Self { view, sampler }
     }
 
-    /// Loads 16x16 PNG item textures listed by `ItemRegistry` from `assets/textures/items/`
-    /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
+    /// Delegates to the in-memory `assetgen::build_atlas()` upload (no disk reads after `assets/` removal).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
-        if texture_files.is_empty() {
-            return Self::from_baked_atlas(device, queue);
-        }
-        let (view, sampler) = load_texture_array(
-            device,
-            queue,
-            Path::new(ITEM_TEXTURE_DIR),
-            "Item",
-            texture_files,
-        );
-        Self { view, sampler }
+    pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, _texture_files: &[String]) -> Self {
+        // WHY: `assets/` was removed; reading PNGs from disk falls back to magenta missing tiles.
+        Self::from_baked_atlas(device, queue)
     }
 }
 
@@ -176,81 +152,7 @@ fn create_array_view_and_sampler(
     (view, sampler)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn load_texture_array(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    dir: &Path,
-    label_prefix: &str,
-    texture_files: &[String],
-) -> (wgpu::TextureView, wgpu::Sampler) {
-    // WHY: Keep at least 2 array layers so D2Array views remain valid on all GPU backends
-    // even if a registry references 0 or 1 texture.
-    let num_layers = (texture_files.len() as u32).max(2);
-    let mip_level_count = TILE_SIZE.ilog2() + 1;
-
-    let tex_label = format!("{label_prefix} Texture Array");
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(&tex_label),
-        size: wgpu::Extent3d {
-            width: TILE_SIZE,
-            height: TILE_SIZE,
-            depth_or_array_layers: num_layers,
-        },
-        mip_level_count,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-
-    for (layer_idx, file_name) in texture_files.iter().enumerate() {
-        let path = dir.join(file_name);
-        let mut pixels = load_tile(&path);
-        write_layer_mipchain(
-            queue,
-            &texture,
-            layer_idx as u32,
-            mip_level_count,
-            &mut pixels,
-        );
-    }
-
-    create_array_view_and_sampler(device, &texture, label_prefix)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn load_tile(path: &Path) -> Vec<u8> {
-    match image::open(path) {
-        Ok(img) => {
-            let rgba = img.to_rgba8();
-            if rgba.width() == TILE_SIZE && rgba.height() == TILE_SIZE {
-                rgba.into_raw()
-            } else {
-                eprintln!(
-                    "Info: resizing {} from {}x{} to {}x{}",
-                    path.display(),
-                    rgba.width(),
-                    rgba.height(),
-                    TILE_SIZE,
-                    TILE_SIZE
-                );
-                imageops::resize(&rgba, TILE_SIZE, TILE_SIZE, imageops::FilterType::Nearest)
-                    .into_raw()
-            }
-        }
-        Err(e) => {
-            eprintln!(
-                "Warning: missing or unreadable texture '{}' ({e}) — using in-memory placeholder",
-                path.display()
-            );
-            missing_texture_tile()
-        }
-    }
-}
-
-/// In-memory magenta/black checkerboard used when a PNG referenced in `blocks.json` is missing.
+/// In-memory magenta/black checkerboard used if an atlas layer index is out of bounds.
 fn missing_texture_tile() -> Vec<u8> {
     let mut pixels = vec![0u8; (TILE_SIZE * TILE_SIZE * 4) as usize];
     for y in 0..TILE_SIZE {
