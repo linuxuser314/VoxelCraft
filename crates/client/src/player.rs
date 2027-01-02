@@ -13,9 +13,9 @@ pub const CREATIVE_FLY_SPEED: f32 = 10.9;
 pub const CREATIVE_FLY_SPRINT_SPEED: f32 = 18.0;
 pub const CREATIVE_FLY_VERTICAL_SPEED: f32 = 8.0;
 
-/// Spectator speed anchors: slot 1 = 0.5x base, slot 2 = 1.0x base, slot 9 = 32.0 b/s.
+/// Spectator speed anchors: slot 1 = 0.5x base, slot 2 = 1.0x base, slot 9 = 96.0 b/s.
 pub const SPECTATOR_BASE_SPEED: f32 = 10.9;
-pub const SPECTATOR_MAX_SPEED: f32 = 32.0;
+pub const SPECTATOR_MAX_SPEED: f32 = 96.0;
 
 const DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(280);
 const MOUSE_SENSITIVITY: f32 = 0.0025;
