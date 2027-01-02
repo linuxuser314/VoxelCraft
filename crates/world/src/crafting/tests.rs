@@ -1,7 +1,9 @@
+use std::path::Path;
+
 use super::*;
 use crate::{
     BLOCK_BIRCH_PLANKS, BLOCK_CRAFTING_TABLE, BLOCK_DIRT, BLOCK_GLASS, BLOCK_OAK_LOG,
-    BLOCK_OAK_PLANKS, BLOCK_SAND, BLOCK_STONE,
+    BLOCK_OAK_PLANKS, BLOCK_SAND, BLOCK_STONE, BlockRegistry,
 };
 
 fn test_recipes() -> RecipeRegistry {
