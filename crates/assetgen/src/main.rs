@@ -1,13 +1,7 @@
-mod blocks_natural;
-mod blocks_wood_crops;
-mod blocks_workstations;
-mod canvas;
-mod items_food_tools;
-mod items_materials;
-mod migrate;
 mod rom_gen;
 
-use canvas::{Canvas, Rgb, SIZE};
+use assetgen::canvas::Canvas;
+use assetgen::{fallback_tile, generate_block_texture, generate_item_texture};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::env;
@@ -18,7 +12,6 @@ use std::process::ExitCode;
 #[derive(Debug, Default)]
 struct CliOptions {
     force: bool,
-    migrate_only: bool,
     blocks_only: bool,
     items_only: bool,
     emit_rom: bool,
@@ -28,7 +21,6 @@ struct CliOptions {
 
 #[derive(Debug, Default)]
 struct GenStats {
-    moved: usize,
     created: usize,
     overwritten: usize,
     skipped: usize,
@@ -82,7 +74,6 @@ fn parse_args() -> Result<CliOptions, String> {
     for arg in env::args().skip(1) {
         match arg.as_str() {
             "--force" | "-f" => opts.force = true,
-            "--migrate-only" => opts.migrate_only = true,
             "--blocks-only" => opts.blocks_only = true,
             "--items-only" => opts.items_only = true,
             "--emit-rom" => opts.emit_rom = true,
@@ -98,16 +89,17 @@ fn parse_args() -> Result<CliOptions, String> {
 }
 
 fn print_help() {
-    println!("assetgen — deterministic 16x16 PNG texture generator for VoxelCraft");
+    println!("assetgen — optional dev CLI wrapper for PNG export and ROM codegen");
     println!();
     println!("USAGE:");
     println!("  cargo run -p assetgen -- [OPTIONS]");
     println!();
     println!("OPTIONS:");
     println!("  -f, --force         Overwrite existing PNG files (default: skip existing)");
-    println!("  --migrate-only      Only move legacy assets/textures/*.png into blocks/");
     println!("  --blocks-only       Only generate block textures");
     println!("  --items-only        Only generate item textures");
+    println!("  --emit-rom          Regenerate crates/world/src/generated_rom.rs");
+    println!("  --emit-atlas        Export legacy baked atlas PNG/raw bytes");
     println!("  -h, --help          Show this help text");
 }
 
@@ -192,51 +184,6 @@ pub fn emit_png(
     Ok(())
 }
 
-/// Deterministic fallback tile used only for JSON entries that lack a bespoke generator.
-fn fallback_tile(label: &str, opaque: bool) -> Canvas {
-    let hash = label.bytes().enumerate().fold(0u64, |acc, (i, b)| {
-        acc.wrapping_add((i as u64 + 1) * b as u64)
-    });
-    let base = Rgb(
-        80 + ((hash.wrapping_mul(37)) % 150) as u8,
-        80 + ((hash.wrapping_mul(73)) % 150) as u8,
-        80 + ((hash.wrapping_mul(113)) % 150) as u8,
-    );
-    let accent = base.shift(36);
-    let border = base.shift(-36);
-
-    let mut c = if opaque {
-        Canvas::new(base.opaque())
-    } else {
-        Canvas::transparent()
-    };
-    let margin = if opaque { 0 } else { 2 };
-    for y in margin..(SIZE - margin) {
-        for x in margin..(SIZE - margin) {
-            let color =
-                if x == margin || x == SIZE - 1 - margin || y == margin || y == SIZE - 1 - margin {
-                    border.opaque()
-                } else if (x + y) % 5 == 0 {
-                    accent.opaque()
-                } else {
-                    base.opaque()
-                };
-            c.set(x, y, color);
-        }
-    }
-    c
-}
-
-fn generate_block_texture(filename: &str) -> Option<Canvas> {
-    blocks_natural::generate(filename)
-        .or_else(|| blocks_wood_crops::generate(filename))
-        .or_else(|| blocks_workstations::generate(filename))
-}
-
-fn generate_item_texture(filename: &str) -> Option<Canvas> {
-    items_materials::generate(filename).or_else(|| items_food_tools::generate(filename))
-}
-
 fn run() -> Result<(), String> {
     let opts = parse_args()?;
     if opts.show_help {
@@ -247,7 +194,6 @@ fn run() -> Result<(), String> {
     let root = find_workspace_root()?;
     let assets_dir = root.join("assets");
     let tex_root = assets_dir.join("textures");
-    // WHY: Both the client renderer (`TEXTURE_DIR`) and `assetgen` share `assets/textures/{blocks,items}/`.
     let blocks_dir = tex_root.join("blocks");
     let items_dir = tex_root.join("items");
 
@@ -255,16 +201,6 @@ fn run() -> Result<(), String> {
     let item_entries = collect_item_entries(&assets_dir.join("items.json"))?;
 
     let mut stats = GenStats::default();
-    stats.moved = migrate::migrate_legacy_block_textures(&tex_root, &blocks_dir, &block_files)?;
-
-    if opts.migrate_only {
-        println!(
-            "assetgen: moved {} legacy texture(s) into {}",
-            stats.moved,
-            blocks_dir.display()
-        );
-        return Ok(());
-    }
 
     let do_blocks = !opts.items_only;
     let do_items = !opts.blocks_only;
@@ -323,8 +259,7 @@ fn run() -> Result<(), String> {
     }
 
     println!(
-        "assetgen: moved={}, created={}, overwritten={}, skipped={}, rom_updated={}, atlas_updated={}, assets_rs_updated={}",
-        stats.moved,
+        "assetgen: created={}, overwritten={}, skipped={}, rom_updated={}, atlas_updated={}, assets_rs_updated={}",
         stats.created,
         stats.overwritten,
         stats.skipped,

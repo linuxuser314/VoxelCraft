@@ -42,7 +42,7 @@ impl UiIcons {
 
         if blocks.definitions.is_empty() && items.definitions.is_empty() {
             // WHY: Zero-`fs` ROM registries leave `definitions` empty; populate catalog and icons
-            // directly from `.rodata` `BLOCK_ROM`/`ITEM_ROM` and the baked `ATLAS_RGBA` slice.
+            // directly from `.rodata` `BLOCK_ROM`/`ITEM_ROM` and the in-memory `assetgen::build_atlas()`.
             catalog.reserve(BLOCK_ROM.len() + ITEM_ROM.len());
             let tile_px = ATLAS_TILE_SIZE as usize;
 

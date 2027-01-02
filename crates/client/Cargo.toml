@@ -12,6 +12,7 @@ default = []
 dos-resistant-hash = ["world/server", "server/dos-resistant-hash"]
 
 [dependencies]
+assetgen = { path = "../assetgen" }
 world = { path = "../world" }
 server = { path = "../server" }
 bytemuck.workspace = true

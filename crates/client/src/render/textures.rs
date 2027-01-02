@@ -16,7 +16,8 @@ pub struct BlockTextures {
 }
 
 impl BlockTextures {
-    /// Uploads the baked `.rodata` RGBA atlas into a mipmapped GPU `D2Array` with zero `std::fs` access.
+    /// Uploads the in-memory `assetgen::build_atlas()` RGBA atlas into a mipmapped GPU `D2Array`
+    /// with zero `std::fs` access.
     pub fn from_baked_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let (view, sampler) = upload_baked_texture_array(device, queue, "Block");
         Self { view, sampler }

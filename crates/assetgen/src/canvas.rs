@@ -262,15 +262,22 @@ impl Canvas {
         }
     }
 
+    /// Appends raw 16x16 RGBA bytes (`1024` bytes) in row-major order to `out`.
+    #[inline]
+    pub fn write_rgba_bytes(&self, out: &mut Vec<u8>) {
+        out.reserve(SIZE * SIZE * 4);
+        for p in self.pixels {
+            out.extend_from_slice(&[p.0, p.1, p.2, p.3]);
+        }
+    }
+
     pub fn save_png(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
         }
         let mut raw = Vec::with_capacity(SIZE * SIZE * 4);
-        for p in self.pixels {
-            raw.extend_from_slice(&[p.0, p.1, p.2, p.3]);
-        }
+        self.write_rgba_bytes(&mut raw);
         let img = RgbaImage::from_raw(SIZE as u32, SIZE as u32, raw)
             .ok_or_else(|| "failed to construct 16x16 RgbaImage".to_owned())?;
         img.save_with_format(path, ImageFormat::Png)
