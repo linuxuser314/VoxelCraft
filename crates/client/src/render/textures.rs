@@ -1,8 +1,12 @@
+#[cfg(not(target_arch = "wasm32"))]
 use image::imageops;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
-pub const TILE_SIZE: u32 = 16;
-// WHY: Matches `assetgen`'s output layout under `assets/textures/{blocks,items}/`.
+use super::generated_assets::{ATLAS_LAYER_COUNT, ATLAS_TILE_SIZE, atlas_layer_rgba};
+
+pub const TILE_SIZE: u32 = ATLAS_TILE_SIZE;
+// KEEP: Legacy disk-loading directories retained for optional native fallback.
 pub const TEXTURE_DIR: &str = "assets/textures/blocks";
 pub const ITEM_TEXTURE_DIR: &str = "assets/textures/items";
 
@@ -12,8 +16,16 @@ pub struct BlockTextures {
 }
 
 impl BlockTextures {
+    /// Uploads the baked `.rodata` RGBA atlas into a mipmapped GPU `D2Array` with zero `std::fs` access.
+    pub fn from_baked_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let (view, sampler) = upload_baked_texture_array(device, queue, "Block");
+        Self { view, sampler }
+    }
+
     /// Loads 16x16 PNG block textures listed by `BlockRegistry` from `assets/textures/blocks/`
     /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
     pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
         let (view, sampler) = load_texture_array(
             device,
@@ -32,9 +44,20 @@ pub struct ItemTextures {
 }
 
 impl ItemTextures {
+    /// Uploads the baked `.rodata` RGBA atlas into a mipmapped GPU `D2Array` with zero `std::fs` access.
+    #[allow(dead_code)]
+    pub fn from_baked_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let (view, sampler) = upload_baked_texture_array(device, queue, "Item");
+        Self { view, sampler }
+    }
+
     /// Loads 16x16 PNG item textures listed by `ItemRegistry` from `assets/textures/items/`
     /// and packs them into a mipmapped GPU `D2Array`. Never creates or modifies files on disk.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, texture_files: &[String]) -> Self {
+        if texture_files.is_empty() {
+            return Self::from_baked_atlas(device, queue);
+        }
         let (view, sampler) = load_texture_array(
             device,
             queue,
@@ -46,6 +69,113 @@ impl ItemTextures {
     }
 }
 
+fn upload_baked_texture_array(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label_prefix: &str,
+) -> (wgpu::TextureView, wgpu::Sampler) {
+    // WHY: Upload all baked layers (blocks + items) so global `ITEM_ROM::texture_layer`
+    // and `RENDER_LUT::face_textures` indices map 1:1 without offset remapping.
+    let num_layers = ATLAS_LAYER_COUNT.max(2);
+    let mip_level_count = TILE_SIZE.ilog2() + 1;
+
+    let tex_label = format!("{label_prefix} Baked Texture Array");
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(&tex_label),
+        size: wgpu::Extent3d {
+            width: TILE_SIZE,
+            height: TILE_SIZE,
+            depth_or_array_layers: num_layers,
+        },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+
+    for layer_idx in 0..num_layers {
+        let mut pixels = atlas_layer_rgba(layer_idx as u16)
+            .map(|slice| slice.to_vec())
+            .unwrap_or_else(missing_texture_tile);
+        write_layer_mipchain(queue, &texture, layer_idx, mip_level_count, &mut pixels);
+    }
+
+    create_array_view_and_sampler(device, &texture, label_prefix)
+}
+
+fn write_layer_mipchain(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    layer_idx: u32,
+    mip_level_count: u32,
+    pixels: &mut Vec<u8>,
+) {
+    let mut w = TILE_SIZE;
+    let mut h = TILE_SIZE;
+    for mip in 0..mip_level_count {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: mip,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer_idx,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * w),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        if mip + 1 < mip_level_count {
+            let (next_pixels, next_w, next_h) = downsample_srgb_2x(pixels, w, h);
+            *pixels = next_pixels;
+            w = next_w;
+            h = next_h;
+        }
+    }
+}
+
+fn create_array_view_and_sampler(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    label_prefix: &str,
+) -> (wgpu::TextureView, wgpu::Sampler) {
+    let view_label = format!("{label_prefix} Texture Array View");
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some(&view_label),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+
+    let sampler_label = format!("{label_prefix} Texture Sampler");
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some(&sampler_label),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+
+    (view, sampler)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn load_texture_array(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -77,65 +207,19 @@ fn load_texture_array(
     for (layer_idx, file_name) in texture_files.iter().enumerate() {
         let path = dir.join(file_name);
         let mut pixels = load_tile(&path);
-        let mut w = TILE_SIZE;
-        let mut h = TILE_SIZE;
-
-        for mip in 0..mip_level_count {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: mip,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: layer_idx as u32,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * w),
-                    rows_per_image: Some(h),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-
-            if mip + 1 < mip_level_count {
-                let (next_pixels, next_w, next_h) = downsample_srgb_2x(&pixels, w, h);
-                pixels = next_pixels;
-                w = next_w;
-                h = next_h;
-            }
-        }
+        write_layer_mipchain(
+            queue,
+            &texture,
+            layer_idx as u32,
+            mip_level_count,
+            &mut pixels,
+        );
     }
 
-    let view_label = format!("{label_prefix} Texture Array View");
-    let view = texture.create_view(&wgpu::TextureViewDescriptor {
-        label: Some(&view_label),
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
-    });
-
-    let sampler_label = format!("{label_prefix} Texture Sampler");
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some(&sampler_label),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Nearest,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
-
-    (view, sampler)
+    create_array_view_and_sampler(device, &texture, label_prefix)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn load_tile(path: &Path) -> Vec<u8> {
     match image::open(path) {
         Ok(img) => {

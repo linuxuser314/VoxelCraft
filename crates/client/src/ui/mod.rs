@@ -15,8 +15,7 @@ use winit::window::{CursorGrabMode, Window};
 use world::{
     BlockRegistry, ContainerSlot, ContainerSnapshot, CraftingSnapshot, CreativeCatalogAction,
     DEFAULT_BLOCK_MAX_STACK, DragDistributeMode, GameMode, InventorySnapshot, ItemKind,
-    ItemRegistry, PlayerInventory, SMELTING_JSON_PATH, SlotClickAction, SlotDelta, SlotStack,
-    SmeltingTable,
+    ItemRegistry, PlayerInventory, SlotClickAction, SlotDelta, SlotStack, SmeltingTable,
 };
 
 use crate::telemetry::DebugMetrics;
@@ -231,7 +230,7 @@ impl UiOverlay {
 
     /// Loads block & item icons and builds the ordered Creative catalog once GPU + registries exist.
     pub fn init_catalog(&mut self, blocks: &BlockRegistry, items: &ItemRegistry) {
-        self.state.smelting = SmeltingTable::load_from_file(SMELTING_JSON_PATH, blocks, items);
+        self.state.smelting = SmeltingTable::new();
         if let Some(egui) = self.egui.as_ref() {
             self.state.icons = UiIcons::load(&egui.ctx, blocks, items);
             self.state.max_stacks = self

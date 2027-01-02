@@ -3,10 +3,13 @@ use egui::{
     TextureOptions,
 };
 use rustc_hash::FxHashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
-use world::{BLOCK_AIR, BlockRegistry, ItemKind, ItemRegistry, TextureSpec};
+use world::{BLOCK_AIR, BLOCK_ROM, BlockRegistry, ITEM_ROM, ItemKind, ItemRegistry, TextureSpec};
 
 use super::hud::draw_block_swatch;
+use crate::render::generated_assets::{ATLAS_TILE_SIZE, atlas_layer_rgba};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::render::textures::{ITEM_TEXTURE_DIR, TEXTURE_DIR};
 
 #[derive(Clone, Debug)]
@@ -30,59 +33,120 @@ pub struct UiIcons {
 
 impl UiIcons {
     pub fn load(ctx: &egui::Context, blocks: &BlockRegistry, items: &ItemRegistry) -> Self {
-        let mut catalog = Vec::with_capacity(blocks.definitions.len() + items.definitions.len());
+        let mut catalog = Vec::new();
         let mut item_max_durability = FxHashMap::default();
         let mut block_textures = FxHashMap::default();
         let mut item_textures = FxHashMap::default();
         let mut block_names = FxHashMap::default();
         let mut item_names = FxHashMap::default();
 
-        let block_dir = Path::new(TEXTURE_DIR);
-        for def in &blocks.definitions {
-            if def.id == BLOCK_AIR {
-                continue;
-            }
-            let display_name = format_display_name(&def.name);
-            block_names.insert(def.id, display_name.clone());
-            catalog.push(CatalogEntry {
-                kind: ItemKind::Block(def.id),
-                raw_name: def.name.clone(),
-                display_name,
-            });
+        if blocks.definitions.is_empty() && items.definitions.is_empty() {
+            // WHY: Zero-`fs` ROM registries leave `definitions` empty; populate catalog and icons
+            // directly from `.rodata` `BLOCK_ROM`/`ITEM_ROM` and the baked `ATLAS_RGBA` slice.
+            catalog.reserve(BLOCK_ROM.len() + ITEM_ROM.len());
+            let tile_px = ATLAS_TILE_SIZE as usize;
 
-            let tex_file = representative_block_texture(&def.textures);
-            let path = block_dir.join(tex_file);
-            if let Some(color_image) = load_png_color_image(&path) {
-                let handle = ctx.load_texture(
-                    format!("ui_block_{}", def.id),
-                    color_image,
-                    TextureOptions::NEAREST,
-                );
-                block_textures.insert(def.id, handle);
-            }
-        }
+            for entry in BLOCK_ROM.iter().skip(1) {
+                let Ok(id) = u8::try_from(entry.id.0) else {
+                    continue;
+                };
+                if id == BLOCK_AIR {
+                    continue;
+                }
+                let display_name = format_display_name(entry.slug);
+                block_names.insert(id, display_name.clone());
+                catalog.push(CatalogEntry {
+                    kind: ItemKind::Block(id),
+                    raw_name: entry.slug.to_owned(),
+                    display_name,
+                });
 
-        let item_dir = Path::new(ITEM_TEXTURE_DIR);
-        for def in &items.definitions {
-            let display_name = format_display_name(&def.name);
-            item_names.insert(def.id, display_name.clone());
-            if def.max_durability > 0 {
-                item_max_durability.insert(def.id, def.max_durability);
+                // Index 4 is `+Z` (front/side/all in `RENDER_LUT`).
+                if let Some(rgba) = atlas_layer_rgba(entry.face_textures[4]) {
+                    let color_image = ColorImage::from_rgba_unmultiplied([tile_px, tile_px], rgba);
+                    let handle = ctx.load_texture(
+                        format!("ui_block_{id}"),
+                        color_image,
+                        TextureOptions::NEAREST,
+                    );
+                    block_textures.insert(id, handle);
+                }
             }
-            catalog.push(CatalogEntry {
-                kind: ItemKind::Item(def.id),
-                raw_name: def.name.clone(),
-                display_name,
-            });
 
-            let path = item_dir.join(&def.texture);
-            if let Some(color_image) = load_png_color_image(&path) {
-                let handle = ctx.load_texture(
-                    format!("ui_item_{}", def.id),
-                    color_image,
-                    TextureOptions::NEAREST,
-                );
-                item_textures.insert(def.id, handle);
+            for entry in ITEM_ROM {
+                let id = entry.id.0;
+                let display_name = format_display_name(entry.slug);
+                item_names.insert(id, display_name.clone());
+                if entry.max_durability > 0 {
+                    item_max_durability.insert(id, entry.max_durability);
+                }
+                catalog.push(CatalogEntry {
+                    kind: ItemKind::Item(id),
+                    raw_name: entry.slug.to_owned(),
+                    display_name,
+                });
+
+                if let Some(rgba) = atlas_layer_rgba(entry.texture_layer) {
+                    let color_image = ColorImage::from_rgba_unmultiplied([tile_px, tile_px], rgba);
+                    let handle = ctx.load_texture(
+                        format!("ui_item_{id}"),
+                        color_image,
+                        TextureOptions::NEAREST,
+                    );
+                    item_textures.insert(id, handle);
+                }
+            }
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let block_dir = Path::new(TEXTURE_DIR);
+                for def in &blocks.definitions {
+                    if def.id == BLOCK_AIR {
+                        continue;
+                    }
+                    let display_name = format_display_name(&def.name);
+                    block_names.insert(def.id, display_name.clone());
+                    catalog.push(CatalogEntry {
+                        kind: ItemKind::Block(def.id),
+                        raw_name: def.name.clone(),
+                        display_name,
+                    });
+
+                    let tex_file = representative_block_texture(&def.textures);
+                    let path = block_dir.join(tex_file);
+                    if let Some(color_image) = load_png_color_image(&path) {
+                        let handle = ctx.load_texture(
+                            format!("ui_block_{}", def.id),
+                            color_image,
+                            TextureOptions::NEAREST,
+                        );
+                        block_textures.insert(def.id, handle);
+                    }
+                }
+
+                let item_dir = Path::new(ITEM_TEXTURE_DIR);
+                for def in &items.definitions {
+                    let display_name = format_display_name(&def.name);
+                    item_names.insert(def.id, display_name.clone());
+                    if def.max_durability > 0 {
+                        item_max_durability.insert(def.id, def.max_durability);
+                    }
+                    catalog.push(CatalogEntry {
+                        kind: ItemKind::Item(def.id),
+                        raw_name: def.name.clone(),
+                        display_name,
+                    });
+
+                    let path = item_dir.join(&def.texture);
+                    if let Some(color_image) = load_png_color_image(&path) {
+                        let handle = ctx.load_texture(
+                            format!("ui_item_{}", def.id),
+                            color_image,
+                            TextureOptions::NEAREST,
+                        );
+                        item_textures.insert(def.id, handle);
+                    }
+                }
             }
         }
 
@@ -172,6 +236,7 @@ impl UiIcons {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn representative_block_texture(spec: &TextureSpec) -> &str {
     match spec {
         TextureSpec::Unique { front, .. } => front.as_str(),
@@ -180,6 +245,7 @@ fn representative_block_texture(spec: &TextureSpec) -> &str {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn load_png_color_image(path: &Path) -> Option<ColorImage> {
     let img = image::open(path).ok()?;
     let rgba = img.to_rgba8();

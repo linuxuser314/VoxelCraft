@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 use world::{
-    BLOCKS_JSON_PATH, BlockRegistry, CHUNK_SIZE, ChunkData, ChunkPos, DropSnapshot, DropUpdate,
-    ITEMS_JSON_PATH, ItemRegistry, MobSnapshot, MobUpdate, World,
+    BlockRegistry, CHUNK_SIZE, ChunkData, ChunkPos, DropSnapshot, DropUpdate, ItemRegistry,
+    MobSnapshot, MobUpdate, World,
 };
 
 use crate::telemetry::{DebugMetrics, RenderStats};
@@ -183,8 +183,8 @@ pub struct Renderer {
 
 impl Renderer {
     pub async fn new(window: Arc<Window>) -> Self {
-        let registry = BlockRegistry::load_from_file(BLOCKS_JSON_PATH);
-        let items = ItemRegistry::load_from_file(ITEMS_JSON_PATH);
+        let registry = BlockRegistry::new();
+        let items = ItemRegistry::new();
 
         let size = window.inner_size();
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -247,7 +247,7 @@ impl Renderer {
         surface.configure(&device, &config);
 
         let depth_view = create_depth_view(&device, config.width, config.height);
-        let block_textures = BlockTextures::load(&device, &queue, &registry.texture_files);
+        let block_textures = BlockTextures::from_baked_atlas(&device, &queue);
 
         let camera = Camera::new(config.width as f32 / config.height as f32);
         let fog_start = 160.0;
