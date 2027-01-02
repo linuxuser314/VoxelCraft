@@ -9,6 +9,32 @@ pub const MAIN_INVENTORY_SLOTS: usize = 27;
 pub const INVENTORY_SLOTS: usize = HOTBAR_SLOTS + MAIN_INVENTORY_SLOTS;
 pub const DEFAULT_BLOCK_MAX_STACK: u8 = 64;
 
+/// Returns the XP needed to advance from `level` to `level + 1` using the vanilla Minecraft piecewise curve.
+#[inline]
+pub fn xp_needed_for_level(level: u32) -> u64 {
+    if level <= 15 {
+        (7 + 2 * level) as u64
+    } else if level <= 30 {
+        (37 + 5 * (level - 15)) as u64
+    } else {
+        (112 + 9 * (level - 30)) as u64
+    }
+}
+
+/// Converts cumulative `xp_total` into `(level, progress_in_0_to_1)` using the vanilla Minecraft curve.
+pub fn xp_to_level_and_progress(xp_total: u64) -> (u32, f32) {
+    let mut remaining = xp_total;
+    let mut level: u32 = 0;
+    loop {
+        let needed = xp_needed_for_level(level);
+        if remaining < needed {
+            return (level, (remaining as f32 / needed as f32).clamp(0.0, 1.0));
+        }
+        remaining -= needed;
+        level = level.saturating_add(1);
+    }
+}
+
 /// Starter hotbar blocks retained as an optional preset for tests/dev helpers.
 // KEEP: New sessions start empty (`PlayerInventory::new()`) now that Creative catalog & crafting exist.
 pub const STARTER_HOTBAR_BLOCKS: [u8; HOTBAR_SLOTS] = [

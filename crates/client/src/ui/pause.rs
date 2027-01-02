@@ -3,7 +3,7 @@ use egui::{Align2, Color32, CornerRadius, Id, Margin, Order, RichText, Stroke, V
 use super::UiState;
 use super::overlays::{OverlayActions, draw_modal_backdrop};
 
-/// Renders the `Esc` pause screen with a UI-only render distance toggle (not wired to streaming yet).
+/// Renders the `Esc` pause screen with a live render distance slider (`2..=256` chunks).
 pub fn draw_pause_overlay(ctx: &egui::Context, state: &mut UiState) -> OverlayActions {
     let mut actions = OverlayActions::default();
     draw_modal_backdrop(ctx, "voxel_pause_backdrop", 155);
@@ -50,14 +50,14 @@ pub fn draw_pause_overlay(ctx: &egui::Context, state: &mut UiState) -> OverlayAc
                         .size(14.0),
                     );
                     ui.label(
-                        RichText::new("UI preview only — not connected to world streaming yet")
+                        RichText::new("Range: 2 – 256 chunks (high values impact FPS)")
                             .color(Color32::from_rgb(165, 172, 185))
                             .size(11.5),
                     );
                     ui.add_space(8.0);
 
                     ui.add(
-                        egui::Slider::new(&mut state.pause_render_distance, 4..=64)
+                        egui::Slider::new(&mut state.pause_render_distance, 2..=256)
                             .show_value(false),
                     );
                     ui.add_space(6.0);

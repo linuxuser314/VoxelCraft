@@ -28,6 +28,7 @@ const MAX_CATCHUP_TICKS: usize = 4;
 const MAX_MINING_REACH: f32 = 6.0;
 // WHY: Allow slight tick slack between client prediction and server 20 TPS clock.
 const MINING_TICK_TOLERANCE: u64 = 2;
+const MAX_PLAYER_HEALTH: u8 = 20;
 
 #[derive(Clone, Copy, Debug)]
 struct ActiveMining {
@@ -86,6 +87,7 @@ struct ServerState {
     player_pos: Option<Vec3>,
     player_forward: Vec3,
     player_game_mode: GameMode,
+    player_health: u8,
     render_distance: i32,
     tick_count: u64,
     active_mining: Option<ActiveMining>,
@@ -252,6 +254,10 @@ impl ServerState {
                 }
                 true
             }
+            ClientToServer::TakeDamage { amount } => {
+                self.handle_take_damage(amount, tx);
+                true
+            }
             ClientToServer::StartMining { pos } => {
                 self.handle_start_mining(pos);
                 true
@@ -346,6 +352,24 @@ impl ServerState {
             }
         }
         let _ = tx.send(ServerToClient::GameModeChanged(game_mode));
+    }
+
+    fn handle_take_damage(&mut self, amount: u8, tx: &Sender<ServerToClient>) {
+        if self.player_game_mode != GameMode::Survival || amount == 0 {
+            return;
+        }
+        self.player_health = self.player_health.saturating_sub(amount);
+        if self.player_health == 0 {
+            // WHY: On death, clear the player's inventory and restore full health immediately.
+            let (changed, deltas) = self.inventory.clear_all();
+            if changed {
+                self.send_inventory_delta(deltas, None, tx);
+            }
+            self.player_health = MAX_PLAYER_HEALTH;
+        }
+        let _ = tx.send(ServerToClient::PlayerHealthChanged {
+            health: self.player_health,
+        });
     }
 
     fn is_within_reach(&self, pos: [i32; 3]) -> bool {
@@ -602,14 +626,18 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         player_forward: Vec3::NEG_Z,
         // Start in Creative to match spawn hover at y=165; client can cycle via SetGameMode.
         player_game_mode: GameMode::Creative,
+        player_health: MAX_PLAYER_HEALTH,
         render_distance: 16,
         tick_count: 0,
         active_mining: None,
         rng_state: (seed as u64) ^ 0xA076_1D64_78BD_642F,
     };
 
-    // Push authoritative initial game mode & inventory snapshot immediately on session start.
+    // Push authoritative initial game mode, health & inventory snapshot immediately on session start.
     let _ = tx.send(ServerToClient::GameModeChanged(state.player_game_mode));
+    let _ = tx.send(ServerToClient::PlayerHealthChanged {
+        health: state.player_health,
+    });
     let _ = tx.send(ServerToClient::InventorySnapshot(
         state.inventory.snapshot(),
     ));

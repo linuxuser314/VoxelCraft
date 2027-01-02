@@ -124,12 +124,11 @@ pub struct UiState {
     /// Creative catalog filter state.
     pub creative_search: String,
     pub creative_tab: CreativeTab,
-    /// Visual-only dummy Survival HUD stats (not wired to damage/food/XP bar yet).
-    pub dummy_health: u8,
+    /// Authoritative Survival health in half-hearts (`0..=20`).
+    pub health: u8,
+    /// Visual-only dummy Survival hunger (`0..=20`).
     pub dummy_hunger: u8,
-    pub dummy_xp_level: u32,
-    pub dummy_xp_progress: f32,
-    /// Pause screen render distance control (UI-local only; not connected to streaming yet).
+    /// Active render distance selected in the pause menu (`2..=256`).
     pub pause_render_distance: i32,
     /// Local chat & command terminal state.
     pub chat_log: Vec<ChatMessage>,
@@ -186,10 +185,8 @@ impl UiOverlay {
                 ctrl_held: false,
                 creative_search: String::new(),
                 creative_tab: CreativeTab::All,
-                dummy_health: 20,
+                health: 20,
                 dummy_hunger: 20,
-                dummy_xp_level: 7,
-                dummy_xp_progress: 0.42,
                 pause_render_distance: initial_render_distance,
                 chat_log: vec![ChatMessage {
                     text: "VoxelCraft ready. LMB: Break, RMB: Place, MMB: Pick, E: Inv, Q: Drop, M: Mode, F3: Debug.".to_owned(),
@@ -250,6 +247,14 @@ impl UiOverlay {
 
     pub fn game_mode(&self) -> GameMode {
         self.state.game_mode
+    }
+
+    pub fn pause_render_distance(&self) -> i32 {
+        self.state.pause_render_distance.clamp(2, 256)
+    }
+
+    pub fn set_health(&mut self, health: u8) {
+        self.state.health = health.min(20);
     }
 
     /// Returns the 0-indexed active hotbar slot (`0..=8` for item bar `1..=9`).

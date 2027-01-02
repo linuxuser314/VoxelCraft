@@ -11,7 +11,7 @@ use world::{
     BLOCK_GRASS, BLOCK_GRAVEL, BLOCK_IRON_ORE, BLOCK_LAPIS_ORE, BLOCK_OAK_LEAVES, BLOCK_OAK_LOG,
     BLOCK_OAK_PLANKS, BLOCK_OBSIDIAN, BLOCK_REDSTONE_ORE, BLOCK_SAND, BLOCK_SPRUCE_LEAVES,
     BLOCK_SPRUCE_LOG, BLOCK_SPRUCE_PLANKS, BLOCK_STONE, BLOCK_SUGARCANE, BLOCK_WATER, BLOCK_WOOD,
-    GameMode, SlotStack,
+    GameMode, SlotStack, xp_to_level_and_progress,
 };
 
 use super::{HOTBAR_SLOTS, UiState};
@@ -429,6 +429,7 @@ fn block_swatch_colors(block_id: u8) -> ([u8; 3], [u8; 3]) {
 
 fn draw_survival_bars(painter: &egui::Painter, hotbar_rect: Rect, state: &UiState) {
     // 1. Experience bar directly above hotbar
+    let (xp_level, xp_progress) = xp_to_level_and_progress(state.inventory.xp_total());
     let xp_h = 9.0;
     let xp_rect = Rect::from_min_size(
         Pos2::new(hotbar_rect.left(), hotbar_rect.top() - xp_h - 6.0),
@@ -436,7 +437,7 @@ fn draw_survival_bars(painter: &egui::Painter, hotbar_rect: Rect, state: &UiStat
     );
 
     painter.rect_filled(xp_rect, CornerRadius::ZERO, Color32::from_rgb(24, 34, 22));
-    let fill_w = (xp_rect.width() - 2.0) * state.dummy_xp_progress.clamp(0.0, 1.0);
+    let fill_w = (xp_rect.width() - 2.0) * xp_progress.clamp(0.0, 1.0);
     if fill_w > 0.5 {
         let fill_rect = Rect::from_min_size(
             Pos2::new(xp_rect.left() + 1.0, xp_rect.top() + 1.0),
@@ -477,7 +478,7 @@ fn draw_survival_bars(painter: &egui::Painter, hotbar_rect: Rect, state: &UiStat
         painter,
         Pos2::new(xp_rect.center().x, xp_rect.top() - 1.0),
         Align2::CENTER_CENTER,
-        &state.dummy_xp_level.to_string(),
+        &xp_level.to_string(),
         FontId::monospace(14.0),
         Color32::from_rgb(138, 255, 76),
     );
@@ -488,17 +489,30 @@ fn draw_survival_bars(painter: &egui::Painter, hotbar_rect: Rect, state: &UiStat
     let icon_stride = 16.0;
     let icons_y = xp_rect.top() - icon_size - 6.0;
 
-    let full_hearts = (state.dummy_health / 2).min(10);
+    let health = state.health;
     for i in 0..10 {
+        let heart_hp = health.saturating_sub(i * 2).min(2);
         let origin = Pos2::new(hotbar_rect.left() + i as f32 * icon_stride, icons_y);
-        draw_pixel_sprite(painter, origin, pixel, &HEART_FULL, |ch| match ch {
-            '#' => Some(Color32::from_rgb(20, 16, 18)),
-            'R' if i < full_hearts => Some(Color32::from_rgb(228, 34, 34)),
-            'r' if i < full_hearts => Some(Color32::from_rgb(168, 20, 26)),
-            'W' if i < full_hearts => Some(Color32::from_rgb(255, 196, 196)),
-            'R' | 'r' | 'W' => Some(Color32::from_rgba_unmultiplied(40, 36, 40, 190)),
-            _ => None,
-        });
+        for (ry, row) in HEART_FULL.iter().enumerate() {
+            for (rx, ch) in row.chars().enumerate() {
+                let is_filled = heart_hp == 2 || (heart_hp == 1 && rx < 5);
+                let color = match ch {
+                    '#' => Some(Color32::from_rgb(20, 16, 18)),
+                    'R' if is_filled => Some(Color32::from_rgb(228, 34, 34)),
+                    'r' if is_filled => Some(Color32::from_rgb(168, 20, 26)),
+                    'W' if is_filled => Some(Color32::from_rgb(255, 196, 196)),
+                    'R' | 'r' | 'W' => Some(Color32::from_rgba_unmultiplied(40, 36, 40, 190)),
+                    _ => None,
+                };
+                if let Some(c) = color {
+                    let rect = Rect::from_min_size(
+                        Pos2::new(origin.x + rx as f32 * pixel, origin.y + ry as f32 * pixel),
+                        Vec2::splat(pixel),
+                    );
+                    painter.rect_filled(rect, CornerRadius::ZERO, c);
+                }
+            }
+        }
     }
 
     let full_hunger = (state.dummy_hunger / 2).min(10);

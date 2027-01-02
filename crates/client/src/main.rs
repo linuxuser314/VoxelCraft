@@ -37,6 +37,7 @@ struct App {
     player: PlayerController,
     interactor: BlockInteractor,
     telemetry: TelemetryTracker,
+    active_render_distance: i32,
     last_title: String,
     last_frame: Instant,
     last_player_chunk: Option<(i32, i32)>,
@@ -60,6 +61,7 @@ impl App {
             player,
             interactor: BlockInteractor::new(),
             telemetry: TelemetryTracker::new(),
+            active_render_distance: RENDER_DISTANCE,
             last_title: String::new(),
             last_frame: Instant::now(),
             last_player_chunk: None,
@@ -122,15 +124,25 @@ impl App {
             return;
         };
 
+        let desired_rd = self.ui.pause_render_distance();
+        let rd_changed = desired_rd != self.active_render_distance;
+        if rd_changed {
+            self.active_render_distance = desired_rd;
+            let view_dist = (desired_rd * CHUNK_SIZE as i32) as f32;
+            renderer.fog_end = view_dist;
+            renderer.fog_start = view_dist * 0.65;
+            renderer.camera.z_far = view_dist + 64.0;
+        }
+
         let player_cx = (self.player.body.pos.x / CHUNK_SIZE as f32).floor() as i32;
         let player_cz = (self.player.body.pos.z / CHUNK_SIZE as f32).floor() as i32;
 
-        if self.last_player_chunk != Some((player_cx, player_cz)) {
+        if rd_changed || self.last_player_chunk != Some((player_cx, player_cz)) {
             self.last_player_chunk = Some((player_cx, player_cz));
             let _ = self.server.tx.send(ClientToServer::UpdatePlayerChunk {
                 cx: player_cx,
                 cz: player_cz,
-                render_distance: RENDER_DISTANCE,
+                render_distance: self.active_render_distance,
             });
         }
 
@@ -189,6 +201,9 @@ impl App {
                 Ok(ServerToClient::GameModeChanged(mode)) => {
                     self.ui
                         .set_authoritative_game_mode(mode, self.window.as_deref());
+                }
+                Ok(ServerToClient::PlayerHealthChanged { health }) => {
+                    self.ui.set_health(health);
                 }
                 Ok(ServerToClient::InventorySnapshot(snap)) => {
                     self.ui.apply_inventory_snapshot(snap);
@@ -271,7 +286,7 @@ impl App {
             frame_ms_max,
             chunk_load_rate: self.telemetry.chunk_load_rate(),
             column_load_rate: self.telemetry.column_load_rate(),
-            active_render_distance: RENDER_DISTANCE,
+            active_render_distance: self.active_render_distance,
             player_pos: self.player.body.pos,
             player_vel: self.player.body.vel,
             yaw: self.player.body.yaw,
@@ -361,7 +376,13 @@ impl ApplicationHandler for App {
 
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.advance_drops(dt);
-                    self.player.update(dt, renderer.world());
+                    let fall_damage = self.player.update(dt, renderer.world());
+                    if fall_damage > 0 {
+                        let _ = self
+                            .server
+                            .tx
+                            .send(ClientToServer::TakeDamage { amount: fall_damage });
+                    }
                     self.player.sync_camera(&mut renderer.camera);
 
                     let actions = self.interactor.update(

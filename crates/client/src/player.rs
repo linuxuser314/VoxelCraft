@@ -27,6 +27,7 @@ pub struct PlayerController {
     mode: GameMode,
     /// 0-indexed hotbar slot (`0..=8` maps to item bar `1..=9`).
     hotbar_slot: u8,
+    fall_distance: f32,
     pressed_keys: HashSet<KeyCode>,
     last_space_tap: Option<Instant>,
 }
@@ -43,6 +44,7 @@ impl PlayerController {
             body,
             mode: initial_mode,
             hotbar_slot: 1,
+            fall_distance: 0.0,
             pressed_keys: HashSet::new(),
             last_space_tap: None,
         }
@@ -55,6 +57,7 @@ impl PlayerController {
         let prev = self.mode;
         self.mode = mode;
         self.last_space_tap = None;
+        self.fall_distance = 0.0;
         self.body.noclip = !mode.has_collision();
 
         match mode {
@@ -130,7 +133,8 @@ impl PlayerController {
         self.body.pitch = (self.body.pitch - dy as f32 * MOUSE_SENSITIVITY).clamp(-1.54, 1.54);
     }
 
-    pub fn update(&mut self, dt: f32, world: &World) {
+    /// Steps player movement physics and returns Survival fall damage in half-hearts on landing.
+    pub fn update(&mut self, dt: f32, world: &World) -> u8 {
         let forward = self.body.forward();
         let flat_forward = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
         let right = flat_forward.cross(Vec3::Y).normalize_or_zero();
@@ -188,7 +192,36 @@ impl PlayerController {
             fly_vertical_speed: CREATIVE_FLY_VERTICAL_SPEED,
         };
 
+        let prev_y = self.body.pos.y;
+        let was_on_ground = self.body.on_ground;
         step_mob_body(&mut self.body, input, world, dt);
+
+        if self.mode != GameMode::Survival
+            || self.body.flying
+            || self.body.noclip
+            || self.body.in_water
+        {
+            self.fall_distance = 0.0;
+            return 0;
+        }
+
+        if self.body.on_ground {
+            let dmg = if !was_on_ground {
+                (self.fall_distance - 3.0).floor().max(0.0) as u8
+            } else {
+                0
+            };
+            self.fall_distance = 0.0;
+            return dmg;
+        }
+
+        let dy = self.body.pos.y - prev_y;
+        if dy < 0.0 {
+            self.fall_distance += -dy;
+        } else if self.body.vel.y > 0.0 {
+            self.fall_distance = 0.0;
+        }
+        0
     }
 
     pub fn sync_camera(&self, camera: &mut Camera) {

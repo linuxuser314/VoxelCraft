@@ -21,6 +21,9 @@ pub enum ClientToServer {
     SelectHotbarSlot {
         slot: u8,
     },
+    TakeDamage {
+        amount: u8,
+    },
     StartMining {
         pos: [i32; 3],
     },
@@ -98,6 +101,9 @@ pub enum ServerToClient {
         count: u16,
     },
     GameModeChanged(GameMode),
+    PlayerHealthChanged {
+        health: u8,
+    },
     InventorySnapshot(InventorySnapshot),
     InventoryDelta {
         deltas: Vec<SlotDelta>,
