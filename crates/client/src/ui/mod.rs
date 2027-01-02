@@ -1,7 +1,11 @@
+mod chat;
 mod containers;
+mod debug_overlay;
 mod hud;
 mod icons;
+mod inventory_screen;
 mod overlays;
+mod pause;
 
 use std::collections::HashMap;
 use std::time::Instant;
