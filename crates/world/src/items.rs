@@ -1,26 +1,11 @@
 use crate::{ITEM_ROM, RomId, SLUG_INDEX, lookup_slug};
 use rustc_hash::FxHashMap;
-use serde::Deserialize;
-#[cfg(not(target_arch = "wasm32"))]
-use std::fs;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
 use std::sync::OnceLock;
 
-pub const ITEMS_JSON_PATH: &str = "assets/items.json";
 pub const DEFAULT_ITEM_MAX_STACK: u16 = 64;
 
-fn default_max_stack() -> u16 {
-    DEFAULT_ITEM_MAX_STACK
-}
-
-fn default_mining_speed() -> f32 {
-    1.0
-}
-
-/// Tool classification shared between `blocks.json` (`preferred_tool`) and `items.json` (`tool_type`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Tool classification shared between blocks (`preferred_tool`) and items (`tool_type`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToolKind {
     Pickaxe,
     Axe,
@@ -30,32 +15,21 @@ pub enum ToolKind {
     Shears,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct ItemDef {
     pub id: u16,
     pub name: String,
-    /// Filename relative to `assets/textures/items/` (loaded into an item Texture2DArray in Part 2).
+    /// Legacy texture filename field (unused for `.rodata` ROM entries).
     pub texture: String,
-    #[serde(default = "default_max_stack")]
     pub max_stack: u16,
     /// Optional tool category used for preferred-tool speedups and harvest tier checks.
-    #[serde(default)]
     pub tool_type: Option<ToolKind>,
     /// Harvest tier (`0` = hand, `1` = wood/gold, `2` = stone/copper, `3` = iron, `4` = diamond).
-    #[serde(default)]
     pub harvest_tier: u8,
     /// Mining speed multiplier when breaking blocks matching `tool_type` (defaults to `1.0`).
-    #[serde(default = "default_mining_speed")]
     pub mining_speed: f32,
     /// Maximum durability uses (`0` = non-durable / indestructible item).
-    #[serde(default)]
     pub max_durability: u16,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Deserialize)]
-struct ItemsFile {
-    items: Vec<ItemDef>,
 }
 
 fn rom_item_defs() -> &'static [ItemDef] {
@@ -118,69 +92,6 @@ impl ItemRegistry {
             by_id: FxHashMap::default(),
             by_name: FxHashMap::default(),
             tiles: FxHashMap::default(),
-            is_rom: false,
-        }
-    }
-
-    /// Loads item definitions from a JSON file (optional native override).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn load_from_file<P: AsRef<Path>>(path: P) -> Self {
-        let path = path.as_ref();
-        let raw = fs::read_to_string(path).unwrap_or_else(|e| {
-            panic!(
-                "Required item registry file '{}' could not be read: {e}",
-                path.display()
-            )
-        });
-        let parsed: ItemsFile = serde_json::from_str(&raw).unwrap_or_else(|e| {
-            panic!(
-                "Failed to parse item registry JSON '{}': {e}",
-                path.display()
-            )
-        });
-
-        let mut by_id = FxHashMap::default();
-        let mut by_name = FxHashMap::default();
-        let mut texture_files = Vec::new();
-        let mut tex_to_layer: FxHashMap<String, u32> = FxHashMap::default();
-        let mut tiles = FxHashMap::default();
-
-        for (idx, def) in parsed.items.iter().enumerate() {
-            assert!(
-                def.id != 0,
-                "Item '{}' cannot use id 0 (reserved)",
-                def.name
-            );
-            assert!(
-                by_id.insert(def.id, idx).is_none(),
-                "Duplicate item id {} in '{}'",
-                def.id,
-                path.display()
-            );
-            assert!(
-                by_name.insert(def.name.clone(), def.id).is_none(),
-                "Duplicate item name '{}' in '{}'",
-                def.name,
-                path.display()
-            );
-
-            let layer = if let Some(&existing) = tex_to_layer.get(&def.texture) {
-                existing
-            } else {
-                let next = texture_files.len() as u32;
-                texture_files.push(def.texture.clone());
-                tex_to_layer.insert(def.texture.clone(), next);
-                next
-            };
-            tiles.insert(def.id, layer);
-        }
-
-        Self {
-            definitions: parsed.items,
-            texture_files,
-            by_id,
-            by_name,
-            tiles,
             is_rom: false,
         }
     }

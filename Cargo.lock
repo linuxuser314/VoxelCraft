@@ -124,8 +124,6 @@ name = "assetgen"
 version = "0.1.0"
 dependencies = [
  "image",
- "serde",
- "serde_json",
  "world",
 ]
 
@@ -990,12 +988,6 @@ dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
 ]
-
-[[package]]
-name = "itoa"
-version = "1.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jni"
@@ -1977,7 +1969,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
- "serde_derive",
 ]
 
 [[package]]
@@ -1998,19 +1989,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.14",
-]
-
-[[package]]
-name = "serde_json"
-version = "1.0.158"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
-dependencies = [
- "itoa",
- "memchr",
- "serde",
- "serde_core",
- "zmij",
 ]
 
 [[package]]
@@ -3060,8 +3038,6 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "rustc-hash 2.1.5",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -3243,12 +3219,6 @@ name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
-
-[[package]]
-name = "zmij"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zune-core"

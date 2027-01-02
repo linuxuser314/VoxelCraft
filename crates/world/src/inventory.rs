@@ -1218,14 +1218,9 @@ impl PickupReceiver for InventoryPickupAdapter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ITEMS_JSON_PATH;
-    use std::path::PathBuf;
 
     fn load_items() -> ItemRegistry {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(ITEMS_JSON_PATH);
-        ItemRegistry::load_from_file(path)
+        ItemRegistry::new()
     }
 
     #[test]

@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use super::*;
 use crate::{
     BLOCK_BIRCH_PLANKS, BLOCK_CRAFTING_TABLE, BLOCK_DIRT, BLOCK_GLASS, BLOCK_OAK_LOG,
@@ -354,11 +352,10 @@ fn drag_distribute_single_each_conserves_items_and_skips_ineligible() {
 }
 
 #[test]
-fn assets_recipes_json_loads_and_matches_core_progression() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let blocks = BlockRegistry::load_from_file(root.join(crate::BLOCKS_JSON_PATH));
-    let items = ItemRegistry::load_from_file(root.join(crate::ITEMS_JSON_PATH));
-    let recipes = RecipeRegistry::load_from_dir(root.join(RECIPES_DIR_PATH), &blocks, &items);
+fn rom_recipes_load_and_match_core_progression() {
+    let blocks = BlockRegistry::new();
+    let items = ItemRegistry::new();
+    let recipes = RecipeRegistry::new();
 
     let stick = ItemKind::Item(items.id_by_name("stick").unwrap());
     let iron_ingot = ItemKind::Item(items.id_by_name("iron_ingot").unwrap());

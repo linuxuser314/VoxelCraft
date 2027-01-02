@@ -1,12 +1,6 @@
 use crate::{BLOCK_ROM, ITEM_ROM, ItemKind, ItemRegistry, SLUG_INDEX, ToolKind, lookup_slug};
 use rustc_hash::FxHashMap;
-use serde::Deserialize;
-#[cfg(not(target_arch = "wasm32"))]
-use std::fs;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
 
-pub const BLOCKS_JSON_PATH: &str = "assets/blocks.json";
 /// Sentinel `mine_ticks` value for unbreakable blocks in Survival (e.g. bedrock).
 pub const MINE_TICKS_UNBREAKABLE: u16 = u16::MAX;
 
@@ -219,9 +213,8 @@ pub const fn world_face_to_local(world_face: Face, facing: Face) -> Face {
     }
 }
 
-/// Transparency / render-pass classification configured per block in `blocks.json`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Transparency / render-pass classification for blocks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RenderMode {
     /// Fully solid block; culls adjacent faces behind it.
     #[default]
@@ -232,15 +225,12 @@ pub enum RenderMode {
     Translucent,
 }
 
-/// Right-click interaction behavior configured per block in `blocks.json`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Right-click interaction behavior configured per block.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlockInteraction {
     #[default]
     None,
     CraftingTable,
-    // WIP: Container/workstation variants parsed from `blocks.json` and kept as inert
-    // no-ops on the server until their dedicated UIs and mechanics are implemented.
     Chest,
     Furnace,
     EnchantingTable,
@@ -248,9 +238,8 @@ pub enum BlockInteraction {
     BrewingStand,
 }
 
-/// Flexible per-face texture specification parsed from `blocks.json`.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
+/// Flexible per-face texture specification.
+#[derive(Clone, Debug)]
 pub enum TextureSpec {
     /// All 6 local faces specified individually (e.g. observers, furnaces).
     Unique {
@@ -267,56 +256,40 @@ pub enum TextureSpec {
         bottom: String,
         side: String,
     },
-    /// Single texture for all 6 faces: `{ "all": "stone.png" }`.
+    /// Single texture for all 6 faces.
     All { all: String },
-    /// Shorthand single texture string: `"stone.png"`.
+    /// Shorthand single texture string.
     Single(String),
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct BlockDef {
     pub id: u8,
     pub name: String,
     /// Legacy base mining duration in 1/20s ticks (`None`/`Some(0)` = instant, `u16::MAX` = unbreakable).
     // KEEP: Retained until Pass 3B migrates client/server mining loops onto `compute_break_ticks`.
-    #[serde(default)]
     pub mine_ticks: Option<u16>,
     /// Vanilla-style block hardness (`0.0` = instant break, `< 0.0` = unbreakable, e.g. `-1.0`).
-    #[serde(default)]
     pub hardness: f32,
     /// Optional preferred tool class for mining speedups and harvest tier checks.
-    #[serde(default)]
     pub preferred_tool: Option<ToolKind>,
     /// Minimum harvest tier required to yield drops (`0` = hand, `1` = wood/gold,
     /// `2` = stone/copper, `3` = iron, `4` = diamond).
-    #[serde(default)]
     pub min_tier: u8,
-    #[serde(default)]
     pub render: RenderMode,
     /// Whether shared faces between two adjacent blocks of the exact same ID are culled.
     /// Defaults to `true` for opaque/translucent blocks and `false` for cutout blocks.
-    #[serde(default)]
     pub cull_same: Option<bool>,
     /// Optional data-driven drop override: `"none"`, `"block:<name>"`, or `"item:<name>"`.
     /// When omitted, breaking the block in Survival drops 1x itself (`DropKind::Block(id)`).
-    #[serde(default)]
     pub drop: Option<String>,
     /// Optional drop stack count (defaults to 1 when a drop is produced).
-    #[serde(default)]
     pub drop_count: Option<u16>,
     /// Optional XP orb value spawned when mined in Survival.
-    #[serde(default)]
     pub drop_xp: Option<u16>,
     /// Optional right-click interaction action (e.g. `"crafting_table"`).
-    #[serde(default)]
     pub interact: BlockInteraction,
     pub textures: TextureSpec,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Deserialize)]
-struct BlocksFile {
-    blocks: Vec<BlockDef>,
 }
 
 /// Compact runtime entry stored in a flat 256-slot table for O(1) meshing & gameplay lookups.
@@ -493,119 +466,6 @@ impl BlockRegistry {
         }
     }
 
-    /// Loads and validates block definitions from a JSON file (optional native override).
-    /// Panics if the file is missing, unreadable, malformed, or contains conflicting IDs/names.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn load_from_file<P: AsRef<Path>>(path: P) -> Self {
-        let path = path.as_ref();
-        let raw = fs::read_to_string(path).unwrap_or_else(|e| {
-            panic!(
-                "Required block registry file '{}' could not be read: {e}",
-                path.display()
-            )
-        });
-        let parsed: BlocksFile = serde_json::from_str(&raw).unwrap_or_else(|e| {
-            panic!(
-                "Failed to parse block registry JSON '{}': {e}",
-                path.display()
-            )
-        });
-
-        assert!(
-            !parsed.blocks.is_empty(),
-            "Block registry '{}' must define at least one block",
-            path.display()
-        );
-
-        let mut table = [ResolvedBlock::UNDEFINED; 256];
-        let mut texture_files = Vec::new();
-        let mut tex_to_layer: FxHashMap<String, u32> = FxHashMap::default();
-        let mut by_name: FxHashMap<String, u8> = FxHashMap::default();
-
-        let mut intern_tex = |file: &str| -> u32 {
-            if let Some(&layer) = tex_to_layer.get(file) {
-                layer
-            } else {
-                let layer = texture_files.len() as u32;
-                texture_files.push(file.to_owned());
-                tex_to_layer.insert(file.to_owned(), layer);
-                layer
-            }
-        };
-
-        for def in &parsed.blocks {
-            assert!(
-                def.id != BLOCK_AIR,
-                "Block '{}' cannot use id 0 (reserved for air)",
-                def.name
-            );
-            assert!(
-                !table[def.id as usize].defined,
-                "Duplicate block id {} in '{}'",
-                def.id,
-                path.display()
-            );
-            assert!(
-                by_name.insert(def.name.clone(), def.id).is_none(),
-                "Duplicate block name '{}' in '{}'",
-                def.name,
-                path.display()
-            );
-
-            let tiles = match &def.textures {
-                TextureSpec::Single(f) | TextureSpec::All { all: f } => {
-                    BlockFaceTiles::all(intern_tex(f))
-                }
-                TextureSpec::TopBottomSide { top, bottom, side } => {
-                    BlockFaceTiles::top_bottom_sides(
-                        intern_tex(top),
-                        intern_tex(bottom),
-                        intern_tex(side),
-                    )
-                }
-                TextureSpec::Unique {
-                    right,
-                    left,
-                    top,
-                    bottom,
-                    front,
-                    back,
-                } => BlockFaceTiles::unique(
-                    intern_tex(right),
-                    intern_tex(left),
-                    intern_tex(top),
-                    intern_tex(bottom),
-                    intern_tex(front),
-                    intern_tex(back),
-                ),
-            };
-
-            let cull_same = def
-                .cull_same
-                .unwrap_or(!matches!(def.render, RenderMode::Cutout));
-
-            table[def.id as usize] = ResolvedBlock {
-                defined: true,
-                mine_ticks: def.mine_ticks,
-                hardness: def.hardness,
-                preferred_tool: def.preferred_tool,
-                min_tier: def.min_tier,
-                render: def.render,
-                cull_same,
-                interact: def.interact,
-                tiles,
-            };
-        }
-
-        Self {
-            table,
-            texture_files,
-            definitions: parsed.blocks,
-            by_name,
-            is_rom: false,
-        }
-    }
-
     #[inline(always)]
     pub fn get(&self, block_id: u8) -> &ResolvedBlock {
         &self.table[block_id as usize]
@@ -663,20 +523,9 @@ impl BlockRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(target_arch = "wasm32"))]
-    use crate::ITEMS_JSON_PATH;
-    #[cfg(not(target_arch = "wasm32"))]
-    use std::path::PathBuf;
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn workspace_asset(rel: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(rel)
-    }
 
     fn load_registries() -> (BlockRegistry, ItemRegistry) {
-        (BlockRegistry::default(), ItemRegistry::default())
+        (BlockRegistry::new(), ItemRegistry::new())
     }
 
     #[test]
@@ -691,15 +540,6 @@ mod tests {
         assert_eq!(blocks.id_by_name("brick_block"), None);
         assert!(blocks.get(BLOCK_STONE).defined);
         assert!(!blocks.get(BLOCK_AIR).defined);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn json_override_still_loads_on_native() {
-        let blocks = BlockRegistry::load_from_file(workspace_asset(BLOCKS_JSON_PATH));
-        let items = ItemRegistry::load_from_file(workspace_asset(ITEMS_JSON_PATH));
-        assert!(blocks.get(BLOCK_STONE).defined);
-        assert!(items.id_by_name("iron_pickaxe").is_some());
     }
 
     fn item_kind(items: &ItemRegistry, name: &str) -> Option<ItemKind> {

@@ -11,7 +11,7 @@ pub use furnace::{
 pub use transfer::preview_container_drag_distribute;
 
 // KEEP: Re-export smelting types moved to crafting::smelting so world::container::* callers stay intact.
-pub use crate::crafting::{SMELTING_JSON_PATH, SmeltRecipe, SmeltingTable};
+pub use crate::crafting::{SmeltRecipe, SmeltingTable};
 
 use crate::{
     BlockInteraction, GameMode, HOTBAR_SLOTS, ItemKind, ItemRegistry, PlayerInventory,

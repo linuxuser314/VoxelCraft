@@ -1,6 +1,5 @@
 use super::*;
 use crate::{BLOCK_COBBLESTONE, BLOCK_STONE, BlockRegistry, ContainerSlot, DragDistributeMode};
-use std::path::Path;
 
 const ITEM_COAL: ItemKind = ItemKind::Item(1);
 const ITEM_RAW_IRON: ItemKind = ItemKind::Item(2);
@@ -267,11 +266,10 @@ fn transient_container_returns_items_on_clear() {
 }
 
 #[test]
-fn assets_smelting_json_loads_cleanly() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let blocks = BlockRegistry::load_from_file(root.join(crate::BLOCKS_JSON_PATH));
-    let items = ItemRegistry::load_from_file(root.join(crate::ITEMS_JSON_PATH));
-    let smelting = SmeltingTable::load_from_file(root.join(SMELTING_JSON_PATH), &blocks, &items);
+fn rom_smelting_table_loads_cleanly() {
+    let blocks = BlockRegistry::new();
+    let items = ItemRegistry::new();
+    let smelting = SmeltingTable::new();
 
     let raw_iron = ItemKind::Item(items.id_by_name("raw_iron").unwrap());
     let iron_ingot = ItemKind::Item(items.id_by_name("iron_ingot").unwrap());
