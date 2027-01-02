@@ -11,13 +11,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use world::{
-    Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockRegistry, ChunkPos, ContainerData,
-    CraftingGrid, CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind,
-    DropPool, DropTable, GameMode, HitMobOutcome, ITEMS_JSON_PATH, InventoryPickupAdapter,
-    ItemKind, ItemRegistry, MobKind, MobPool, PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry,
-    SMELTING_JSON_PATH, SlotDelta,
-    SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, WorldColdPools,
-    can_harvest_block, compute_break_ticks, is_block_solid,
+    Aabb, BLOCK_AIR, BLOCK_BEDROCK, BlockRegistry, ChunkPos, ContainerData, CraftingGrid,
+    CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind, DropPool,
+    DropTable, GameMode, HitMobOutcome, InventoryPickupAdapter, ItemKind, ItemRegistry, MobKind,
+    MobPool, PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry, SlotDelta, SmeltingTable,
+    SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, WorldColdPools, can_harvest_block,
+    compute_break_ticks, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -481,8 +480,11 @@ impl ServerState {
             Some(HitMobOutcome::Killed { id, kind, pos }) => {
                 let _ = tx.send(ServerToClient::MobsRemoved(vec![id]));
                 let center = pos + Vec3::new(0.0, 0.5, 0.0);
-                // WIP: Add raw porkchop drop once porkchop item is defined in assets/items.json.
                 if kind == MobKind::Pig {
+                    if let Some(pork_id) = self.items.id_by_name("raw_porkchop") {
+                        let count = (1 + (self.next_f32() * 3.0) as u16).min(3);
+                        self.spawn_drop_pop(DropKind::Item(pork_id), center, count, tx);
+                    }
                     self.spawn_drop_pop(DropKind::Xp, center, 2, tx);
                 }
             }
@@ -719,10 +721,12 @@ impl ServerState {
 }
 
 fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToClient>) {
-    let registry = BlockRegistry::load_from_file(BLOCKS_JSON_PATH);
-    let items = ItemRegistry::load_from_file(ITEMS_JSON_PATH);
+    let registry = BlockRegistry::new();
+    let items = ItemRegistry::new();
     let recipes = RecipeRegistry::load_from_dir(RECIPES_DIR_PATH, &registry, &items);
-    let smelting = SmeltingTable::load_from_file(SMELTING_JSON_PATH, &registry, &items);
+    // WIP: `SmeltingTable::new()` loads recipes from `.rodata` `SMELTING_ROM`; fuels remain
+    // empty until fuel burn times are emitted into ROM codegen.
+    let smelting = SmeltingTable::new();
     let drop_table = DropTable::build(&registry, &items);
 
     let mut state = ServerState {

@@ -150,6 +150,8 @@ pub struct MobBody {
     pub in_water: bool,
     pub flying: bool,
     pub noclip: bool,
+    /// Accumulated downward fall distance (blocks) since last grounded/water/flying state.
+    pub fall_distance: f32,
 }
 
 impl MobBody {
@@ -168,6 +170,7 @@ impl MobBody {
             in_water: false,
             flying: false,
             noclip: false,
+            fall_distance: 0.0,
         }
     }
 
@@ -244,6 +247,7 @@ pub fn step_mob_body(body: &mut MobBody, input: MobMoveInput, world: &World, dt:
         body.pos += body.vel * dt;
         body.on_ground = false;
         body.in_water = false;
+        body.fall_distance = 0.0;
         return;
     }
 
@@ -340,8 +344,15 @@ fn step_substep(body: &mut MobBody, input: MobMoveInput, world: &World, dt: f32)
         body.vel.z = 0.0;
     }
 
+    let prev_y = body.pos.y;
     let prev_vy = body.vel.y;
     let hit_y = move_axis(body, world, 1, prev_vy * dt);
+    if body.flying || body.in_water {
+        body.fall_distance = 0.0;
+    } else if body.pos.y < prev_y {
+        // WHY: Accumulate actual swept descent so landing frames preserve full fall height.
+        body.fall_distance += prev_y - body.pos.y;
+    }
     if hit_y {
         if prev_vy < 0.0 {
             body.on_ground = true;
@@ -737,6 +748,14 @@ impl MobPool {
                 fly_vertical_speed: 0.0,
             };
             step_mob_body(&mut e.body, input, world, dt);
+            if e.body.on_ground && e.body.fall_distance > 0.0 {
+                let fall = e.body.fall_distance;
+                e.body.fall_distance = 0.0;
+                if fall > 3.0 {
+                    let dmg = (fall - 3.0).ceil() as u8;
+                    e.health = e.health.saturating_sub(dmg);
+                }
+            }
             updates.push(e.update());
         }
         updates
