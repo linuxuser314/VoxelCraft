@@ -1,8 +1,4 @@
 use crate::{BLOCK_ROM, ITEM_ROM, ItemKind, ItemRegistry, SLUG_INDEX, ToolKind, lookup_slug};
-use rustc_hash::FxHashMap;
-
-/// Sentinel `mine_ticks` value for unbreakable blocks in Survival (e.g. bedrock).
-pub const MINE_TICKS_UNBREAKABLE: u16 = u16::MAX;
 
 pub const BLOCK_AIR: u8 = 0;
 pub const BLOCK_STONE: u8 = 1;
@@ -238,65 +234,10 @@ pub enum BlockInteraction {
     BrewingStand,
 }
 
-/// Flexible per-face texture specification.
-#[derive(Clone, Debug)]
-pub enum TextureSpec {
-    /// All 6 local faces specified individually (e.g. observers, furnaces).
-    Unique {
-        right: String,
-        left: String,
-        top: String,
-        bottom: String,
-        front: String,
-        back: String,
-    },
-    /// Top, bottom, and 4 side faces (e.g. grass, logs).
-    TopBottomSide {
-        top: String,
-        bottom: String,
-        side: String,
-    },
-    /// Single texture for all 6 faces.
-    All { all: String },
-    /// Shorthand single texture string.
-    Single(String),
-}
-
-#[derive(Clone, Debug)]
-pub struct BlockDef {
-    pub id: u8,
-    pub name: String,
-    /// Legacy base mining duration in 1/20s ticks (`None`/`Some(0)` = instant, `u16::MAX` = unbreakable).
-    // KEEP: Retained until Pass 3B migrates client/server mining loops onto `compute_break_ticks`.
-    pub mine_ticks: Option<u16>,
-    /// Vanilla-style block hardness (`0.0` = instant break, `< 0.0` = unbreakable, e.g. `-1.0`).
-    pub hardness: f32,
-    /// Optional preferred tool class for mining speedups and harvest tier checks.
-    pub preferred_tool: Option<ToolKind>,
-    /// Minimum harvest tier required to yield drops (`0` = hand, `1` = wood/gold,
-    /// `2` = stone/copper, `3` = iron, `4` = diamond).
-    pub min_tier: u8,
-    pub render: RenderMode,
-    /// Whether shared faces between two adjacent blocks of the exact same ID are culled.
-    /// Defaults to `true` for opaque/translucent blocks and `false` for cutout blocks.
-    pub cull_same: Option<bool>,
-    /// Optional data-driven drop override: `"none"`, `"block:<name>"`, or `"item:<name>"`.
-    /// When omitted, breaking the block in Survival drops 1x itself (`DropKind::Block(id)`).
-    pub drop: Option<String>,
-    /// Optional drop stack count (defaults to 1 when a drop is produced).
-    pub drop_count: Option<u16>,
-    /// Optional XP orb value spawned when mined in Survival.
-    pub drop_xp: Option<u16>,
-    /// Optional right-click interaction action (e.g. `"crafting_table"`).
-    pub interact: BlockInteraction,
-    pub textures: TextureSpec,
-}
-
 /// Compact runtime entry stored in a flat 256-slot table for O(1) meshing & gameplay lookups.
 #[derive(Clone, Copy, Debug)]
 pub struct ResolvedBlock {
     pub defined: bool,
-    pub mine_ticks: Option<u16>,
     pub hardness: f32,
     pub preferred_tool: Option<ToolKind>,
     pub min_tier: u8,
@@ -309,7 +250,6 @@ pub struct ResolvedBlock {
 impl ResolvedBlock {
     const UNDEFINED: Self = Self {
         defined: false,
-        mine_ticks: None,
         hardness: 0.0,
         preferred_tool: None,
         min_tier: 0,
@@ -321,21 +261,8 @@ impl ResolvedBlock {
 
     #[inline]
     pub fn is_unbreakable(&self) -> bool {
-        self.hardness < 0.0 || matches!(self.mine_ticks, Some(MINE_TICKS_UNBREAKABLE))
-    }
-
-    /// Returns mining duration in seconds (`Some(0.0)` = instant, `None` = unbreakable).
-    // KEEP: Retained for Pass 3A compatibility until Pass 3B switches client interaction to `compute_break_ticks`.
-    #[inline]
-    pub fn mine_duration_secs(&self) -> Option<f32> {
-        if self.is_unbreakable() {
-            return None;
-        }
-        match self.mine_ticks {
-            None | Some(0) => Some(0.0),
-            Some(MINE_TICKS_UNBREAKABLE) => None,
-            Some(ticks) => Some(ticks as f32 * 0.05),
-        }
+        // WHY: Negative hardness is the sole unbreakable sentinel now that legacy `mine_ticks` is removed.
+        self.hardness < 0.0
     }
 }
 
@@ -411,8 +338,6 @@ const fn build_rom_block_table() -> [ResolvedBlock; 256] {
         if id != 0 && id <= u8::MAX as u16 {
             table[id as usize] = ResolvedBlock {
                 defined: true,
-                // WHY: `BLOCK_ROM` omits legacy `mine_ticks`; break times use `hardness` via `compute_break_ticks`.
-                mine_ticks: None,
                 hardness: entry.hardness,
                 preferred_tool: entry.preferred_tool,
                 min_tier: entry.min_tier,
@@ -436,16 +361,10 @@ const fn build_rom_block_table() -> [ResolvedBlock; 256] {
 
 const ROM_BLOCK_TABLE: [ResolvedBlock; 256] = build_rom_block_table();
 
-/// Runtime block registry backed by `.rodata` (`BLOCK_ROM` / `SLUG_INDEX`) by default,
-/// with optional `assets/blocks.json` override on non-wasm32 targets.
+/// Runtime block registry backed exclusively by `.rodata` (`BLOCK_ROM` / `SLUG_INDEX`).
 /// Immutable after startup so Rayon meshing workers can share `&BlockRegistry` lock-free.
 pub struct BlockRegistry {
     table: [ResolvedBlock; 256],
-    // KEEP: Populated only by `load_from_file` until legacy texture-asset callers are removed.
-    pub texture_files: Vec<String>,
-    pub definitions: Vec<BlockDef>,
-    by_name: FxHashMap<String, u8>,
-    is_rom: bool,
 }
 
 impl Default for BlockRegistry {
@@ -459,10 +378,6 @@ impl BlockRegistry {
     pub fn new() -> Self {
         Self {
             table: ROM_BLOCK_TABLE,
-            texture_files: Vec::new(),
-            definitions: Vec::new(),
-            by_name: FxHashMap::default(),
-            is_rom: true,
         }
     }
 
@@ -478,45 +393,36 @@ impl BlockRegistry {
     }
 
     pub fn id_by_name(&self, name: &str) -> Option<u8> {
-        if self.is_rom {
-            if let Some(rom_id) = lookup_slug(SLUG_INDEX, name) {
-                if let Some(block_idx) = rom_id.block_index() {
-                    return u8::try_from(block_idx).ok().filter(|&id| id != BLOCK_AIR);
-                }
-                if let Some(item_idx) = rom_id.item_index()
-                    && let Some(block_id) = ITEM_ROM.get(item_idx).and_then(|e| e.places_block)
-                    && let Ok(id_u8) = u8::try_from(block_id.0)
-                    && id_u8 != BLOCK_AIR
-                    && BLOCK_ROM.get(id_u8 as usize).is_some_and(|e| e.slug == name)
-                {
-                    return Some(id_u8);
-                }
+        if let Some(rom_id) = lookup_slug(SLUG_INDEX, name) {
+            if let Some(block_idx) = rom_id.block_index() {
+                return u8::try_from(block_idx).ok().filter(|&id| id != BLOCK_AIR);
             }
-            // WHY: Some block slugs (e.g. `"brick"`) collide with non-block item slugs in
-            // `SLUG_INDEX`, which resolves to the item `RomId` rather than the block entry.
-            return BLOCK_ROM
-                .iter()
-                .skip(1)
-                .find(|entry| entry.slug == name)
-                .and_then(|entry| u8::try_from(entry.id.0).ok());
+            if let Some(item_idx) = rom_id.item_index()
+                && let Some(block_id) = ITEM_ROM.get(item_idx).and_then(|e| e.places_block)
+                && let Ok(id_u8) = u8::try_from(block_id.0)
+                && id_u8 != BLOCK_AIR
+                && BLOCK_ROM.get(id_u8 as usize).is_some_and(|e| e.slug == name)
+            {
+                return Some(id_u8);
+            }
         }
-        self.by_name.get(name).copied()
+        // WHY: Some block slugs (e.g. `"brick"`) collide with non-block item slugs in
+        // `SLUG_INDEX`, which resolves to the item `RomId` rather than the block entry.
+        BLOCK_ROM
+            .iter()
+            .skip(1)
+            .find(|entry| entry.slug == name)
+            .and_then(|entry| u8::try_from(entry.id.0).ok())
     }
 
     pub fn name(&self, block_id: u8) -> Option<&str> {
-        if self.is_rom {
-            if block_id == BLOCK_AIR {
-                return None;
-            }
-            return BLOCK_ROM
-                .get(block_id as usize)
-                .filter(|entry| entry.id.0 == block_id as u16)
-                .map(|entry| entry.slug);
+        if block_id == BLOCK_AIR {
+            return None;
         }
-        self.definitions
-            .iter()
-            .find(|def| def.id == block_id)
-            .map(|def| def.name.as_str())
+        BLOCK_ROM
+            .get(block_id as usize)
+            .filter(|entry| entry.id.0 == block_id as u16)
+            .map(|entry| entry.slug)
     }
 }
 

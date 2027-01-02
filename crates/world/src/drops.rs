@@ -1,7 +1,8 @@
 use glam::Vec3;
 
 use crate::{
-    BlockRegistry, CHUNK_SIZE, ChunkPos, GameMode, ItemRegistry, VoxelSample, World, is_block_solid,
+    BLOCK_ROM, BlockRegistry, CHUNK_SIZE, ChunkPos, GameMode, ItemRegistry, VoxelSample, World,
+    is_block_solid,
 };
 
 pub const DROP_DESPAWN_SECS: f32 = 300.0; // 5 minutes
@@ -130,55 +131,42 @@ pub struct ResolvedDrop {
     pub xp: u16,
 }
 
-/// O(1) lookup table mapping `block_id -> ResolvedDrop`, built once from `blocks.json` + `items.json`.
+/// O(1) lookup table mapping `block_id -> ResolvedDrop`, built once from `.rodata` `BLOCK_ROM`.
 pub struct DropTable {
     table: [ResolvedDrop; 256],
 }
 
 impl DropTable {
-    pub fn build(blocks: &BlockRegistry, items: &ItemRegistry) -> Self {
+    // KEEP: `_blocks` and `_items` parameters preserved so existing callers remain unchanged.
+    pub fn build(_blocks: &BlockRegistry, _items: &ItemRegistry) -> Self {
         let mut table = [ResolvedDrop::default(); 256];
 
-        for def in &blocks.definitions {
-            let kind = match def.drop.as_deref() {
-                None => Some(DropKind::Block(def.id)),
-                Some("none") => None,
-                Some(spec) => {
-                    if let Some(block_name) = spec.strip_prefix("block:") {
-                        let target_id = blocks.id_by_name(block_name).unwrap_or_else(|| {
-                            panic!(
-                                "Block '{}' references unknown drop block '{}'",
-                                def.name, block_name
-                            )
-                        });
-                        Some(DropKind::Block(target_id))
-                    } else if let Some(item_name) = spec.strip_prefix("item:") {
-                        let item_id = items.id_by_name(item_name).unwrap_or_else(|| {
-                            panic!(
-                                "Block '{}' references unknown drop item '{}'",
-                                def.name, item_name
-                            )
-                        });
-                        Some(DropKind::Item(item_id))
-                    } else {
-                        panic!(
-                            "Block '{}' has invalid drop spec '{}' (expected 'none', 'block:<name>', or 'item:<name>')",
-                            def.name, spec
-                        );
-                    }
-                }
+        // WHY: `blocks.definitions` was removed; `BLOCK_ROM` holds pre-resolved `drop_rom` IDs.
+        for entry in BLOCK_ROM.iter().skip(1) {
+            let Ok(block_id) = u8::try_from(entry.id.0) else {
+                continue;
             };
+            let kind = entry.drop_rom.and_then(|rom_id| {
+                if rom_id.is_block() {
+                    u8::try_from(rom_id.0).ok().map(DropKind::Block)
+                } else if rom_id.is_item() {
+                    // WHY: Item IDs in `ItemRegistry` retain the bit-15 `0x8000` `RomId` tag.
+                    Some(DropKind::Item(rom_id.0))
+                } else {
+                    None
+                }
+            });
 
             let count = if kind.is_some() {
-                def.drop_count.unwrap_or(1).max(1)
+                entry.drop_count.max(1)
             } else {
                 0
             };
 
-            table[def.id as usize] = ResolvedDrop {
+            table[block_id as usize] = ResolvedDrop {
                 kind,
                 count,
-                xp: def.drop_xp.unwrap_or(0),
+                xp: entry.drop_xp,
             };
         }
 

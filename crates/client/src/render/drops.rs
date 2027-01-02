@@ -270,9 +270,10 @@ impl DropRenderer {
         queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
-        items: &ItemRegistry,
+        _items: &ItemRegistry,
     ) -> Self {
-        let item_textures = ItemTextures::load(device, queue, &items.texture_files);
+        // WHY: `ItemRegistry::texture_files` was removed; upload directly from the in-memory atlas.
+        let item_textures = ItemTextures::from_baked_atlas(device, queue);
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Drop Item Texture Bind Group Layout"),
