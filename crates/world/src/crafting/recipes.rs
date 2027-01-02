@@ -1,15 +1,27 @@
+#[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
+use std::sync::OnceLock;
 
-use crate::{BLOCK_AIR, BlockRegistry, ItemKind, ItemRegistry, SlotStack};
+use crate::{
+    BLOCK_AIR, ConstIngredient, ConstRecipePattern, ItemKind, RECIPES, SlotStack,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{BlockRegistry, ItemRegistry};
 
 use super::MAX_CRAFTING_SLOTS;
 
 // KEEP: Retained for backwards compatibility with any single-file recipe callers or tests.
 pub const RECIPES_JSON_PATH: &str = "assets/recipes.json";
 pub const RECIPES_DIR_PATH: &str = "assets/recipes";
+
+/// Alias matching the ROM-backed `RecipeBook` naming while preserving existing `RecipeRegistry` callers.
+pub type RecipeBook = RecipeRegistry;
 
 #[derive(Debug, Deserialize)]
 struct RawRecipeManifest {
@@ -104,20 +116,86 @@ pub struct Recipe {
     pub output: SlotStack,
 }
 
-/// Immutable recipe registry loaded from `assets/recipes.json`.
-#[derive(Clone, Debug, Default)]
+fn rom_recipes() -> &'static [Recipe] {
+    // WHY: `Recipe` owns `String`/`Vec` fields, so materializing once from `defs::RECIPES`
+    // keeps `RecipeRegistry::new()` O(1) with zero `std::fs` reads or `serde_json` parsing.
+    static ROM_RECIPES: OnceLock<Box<[Recipe]>> = OnceLock::new();
+    ROM_RECIPES.get_or_init(|| {
+        RECIPES
+            .iter()
+            .map(|r| {
+                let pattern = match r.pattern {
+                    ConstRecipePattern::Shaped(shaped) => RecipePattern::Shaped(ShapedPattern {
+                        width: shaped.width,
+                        height: shaped.height,
+                        cells: shaped
+                            .cells
+                            .iter()
+                            .map(|cell| cell.map(const_ingredient_to_owned))
+                            .collect(),
+                        mirror: shaped.mirror,
+                    }),
+                    ConstRecipePattern::Shapeless(ings) => RecipePattern::Shapeless(
+                        ings.iter().copied().map(const_ingredient_to_owned).collect(),
+                    ),
+                };
+                Recipe {
+                    id: r.id.to_owned(),
+                    pattern,
+                    output: SlotStack {
+                        kind: r.output,
+                        count: r.count,
+                        flags: 0,
+                        extra: None,
+                    },
+                }
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    })
+}
+
+fn const_ingredient_to_owned(ing: ConstIngredient) -> Ingredient {
+    match ing {
+        ConstIngredient::Exact(kind) => Ingredient::Exact(kind),
+        ConstIngredient::AnyOf(slice) => Ingredient::AnyOf(slice.to_vec()),
+    }
+}
+
+/// Immutable recipe registry backed by `.rodata` (`defs::RECIPES`) by default,
+/// with optional native JSON override via `load_from_dir` / `load_from_file`.
+#[derive(Clone, Debug)]
 pub struct RecipeRegistry {
     pub recipes: Vec<Recipe>,
+    is_rom: bool,
+}
+
+impl Default for RecipeRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RecipeRegistry {
+    /// Constructs a zero-`fs`, O(1) recipe registry backed by `defs::RECIPES`.
+    pub fn new() -> Self {
+        Self {
+            recipes: Vec::new(),
+            is_rom: true,
+        }
+    }
+
     pub fn from_recipes(recipes: Vec<Recipe>) -> Self {
-        Self { recipes }
+        Self {
+            recipes,
+            is_rom: false,
+        }
     }
 
     /// Loads a multi-file recipe directory driven by `<dir>/manifest.json`.
     /// Merges all `tags` first so every category file can reference shared `#<tag>` entries,
     /// and rejects duplicate recipe IDs or conflicting tag definitions.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_from_dir<P: AsRef<Path>>(
         dir: P,
         blocks: &BlockRegistry,
@@ -156,6 +234,7 @@ impl RecipeRegistry {
         Self::from_parsed_files(parsed_files, blocks, items)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_from_file<P: AsRef<Path>>(
         path: P,
         blocks: &BlockRegistry,
@@ -177,6 +256,7 @@ impl RecipeRegistry {
         Self::from_parsed_files(vec![(path, parsed)], blocks, items)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_parsed_files(
         files: Vec<(std::path::PathBuf, RawRecipesFile)>,
         blocks: &BlockRegistry,
@@ -295,7 +375,10 @@ impl RecipeRegistry {
             }
         }
 
-        Self { recipes }
+        Self {
+            recipes,
+            is_rom: false,
+        }
     }
 
     /// Matches a live `width x height` crafting grid (`2x2` or `3x3`) against all recipes:
@@ -341,7 +424,12 @@ impl RecipeRegistry {
         let box_h = max_r - min_r + 1;
         let present_slice = &present[..present_len];
 
-        for recipe in &self.recipes {
+        let active_recipes = if self.is_rom {
+            rom_recipes()
+        } else {
+            self.recipes.as_slice()
+        };
+        for recipe in active_recipes {
             match &recipe.pattern {
                 RecipePattern::Shaped(shaped) => {
                     if shaped.width != box_w || shaped.height != box_h {
@@ -402,6 +490,7 @@ fn match_shapeless_bt(
     false
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_item_kind(spec: &str, blocks: &BlockRegistry, items: &ItemRegistry) -> Option<ItemKind> {
     let (prefix, name) = spec.split_once(':')?;
     match prefix {
@@ -414,6 +503,7 @@ fn parse_item_kind(spec: &str, blocks: &BlockRegistry, items: &ItemRegistry) -> 
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_ingredient(
     spec: &str,
     tags: &HashMap<String, Vec<ItemKind>>,
@@ -427,6 +517,7 @@ fn parse_ingredient(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_result(
     recipe_id: &str,
     result: &RawRecipeResult,
@@ -456,6 +547,7 @@ fn parse_result(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 fn parse_shaped_pattern(
     recipe_id: &str,

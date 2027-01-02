@@ -14,7 +14,7 @@ use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BlockRegistry, ChunkPos, ContainerData, CraftingGrid,
     CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind, DropPool,
     DropTable, GameMode, HitMobOutcome, InventoryPickupAdapter, ItemKind, ItemRegistry, MobKind,
-    MobPool, PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry, SlotDelta, SmeltingTable,
+    MobPool, PlayerInventory, RecipeRegistry, SlotDelta, SmeltingTable,
     SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, WorldColdPools, can_harvest_block,
     compute_break_ticks, is_block_solid,
 };
@@ -723,9 +723,7 @@ impl ServerState {
 fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToClient>) {
     let registry = BlockRegistry::new();
     let items = ItemRegistry::new();
-    let recipes = RecipeRegistry::load_from_dir(RECIPES_DIR_PATH, &registry, &items);
-    // WIP: `SmeltingTable::new()` loads recipes from `.rodata` `SMELTING_ROM`; fuels remain
-    // empty until fuel burn times are emitted into ROM codegen.
+    let recipes = RecipeRegistry::new();
     let smelting = SmeltingTable::new();
     let drop_table = DropTable::build(&registry, &items);
 

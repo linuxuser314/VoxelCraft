@@ -7,20 +7,20 @@ use world::RenderMode as RM;
 /// Compile-time `.rodata` render specification indexed by block `RomId(0..=block_count)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderSpec {
-    /// Per-face texture array layer indices `[+X, -X, +Y, -Y, +Z, -Z]`.
-    pub face_textures: [u16; 6],
-    pub render_pass: RM,
-    pub cull_same: bool,
-    pub emissive: u8,
+/// Per-face texture array layer indices `[+X, -X, +Y, -Y, +Z, -Z]`.
+pub face_textures: [u16; 6],
+pub render_pass: RM,
+pub cull_same: bool,
+pub emissive: u8,
 }
 
 const fn spec(face_textures: [u16; 6], render_pass: RM, cull_same: bool, emissive: u8) -> RenderSpec {
-    RenderSpec {
-        face_textures,
-        render_pass,
-        cull_same,
-        emissive,
-    }
+RenderSpec {
+face_textures,
+render_pass,
+cull_same,
+emissive,
+}
 }
 
 pub const ATLAS_TILE_SIZE: u32 = 16;
@@ -37,17 +37,17 @@ pub const ATLAS_RGBA: &[u8] = include_bytes!("../../../../assets/baked/atlas.rgb
 /// Returns `true` once `assets/baked/atlas.rgba` has been populated by `assetgen`.
 #[inline]
 pub const fn is_atlas_baked() -> bool {
-    ATLAS_RGBA.len() == ATLAS_EXPECTED_BYTES
+ATLAS_RGBA.len() == ATLAS_EXPECTED_BYTES
 }
 
 /// Returns the raw `16x16x4` RGBA slice for `layer`, or `None` if unbaked/out of bounds.
 #[inline]
 pub fn atlas_layer_rgba(layer: u16) -> Option<&'static [u8]> {
-    if !is_atlas_baked() || (layer as u32) >= ATLAS_LAYER_COUNT {
-        return None;
-    }
-    let start = (layer as usize) * ATLAS_TILE_BYTES;
-    Some(&ATLAS_RGBA[start..start + ATLAS_TILE_BYTES])
+if !is_atlas_baked() || (layer as u32) >= ATLAS_LAYER_COUNT {
+return None;
+}
+let start = (layer as usize) * ATLAS_TILE_BYTES;
+Some(&ATLAS_RGBA[start..start + ATLAS_TILE_BYTES])
 }
 
 /// Static `.rodata` block render table indexed directly by `rom_id.0 as usize`.
@@ -140,25 +140,25 @@ pub const RENDER_LUT: &[RenderSpec] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+use super::*;
 
-    #[test]
-    fn render_lut_matches_block_rom() {
-        assert_eq!(RENDER_LUT.len(), world::BLOCK_ROM.len());
-        for (spec, blk) in RENDER_LUT.iter().zip(world::BLOCK_ROM.iter()) {
-            assert_eq!(spec.face_textures, blk.face_textures);
-            assert_eq!(spec.render_pass, blk.render);
-            assert_eq!(spec.cull_same, blk.cull_same);
-            for &layer in &spec.face_textures {
-                assert!((layer as usize) < BLOCK_TEXTURE_COUNT);
-            }
-        }
-    }
+#[test]
+fn render_lut_matches_block_rom() {
+assert_eq!(RENDER_LUT.len(), world::BLOCK_ROM.len());
+for (spec, blk) in RENDER_LUT.iter().zip(world::BLOCK_ROM.iter()) {
+assert_eq!(spec.face_textures, blk.face_textures);
+assert_eq!(spec.render_pass, blk.render);
+assert_eq!(spec.cull_same, blk.cull_same);
+for &layer in &spec.face_textures {
+assert!((layer as usize) < BLOCK_TEXTURE_COUNT);
+}
+}
+}
 
-    #[test]
-    fn item_texture_layers_fit_atlas() {
-        for item in world::ITEM_ROM {
-            assert!((item.texture_layer as u32) < ATLAS_LAYER_COUNT);
-        }
-    }
+#[test]
+fn item_texture_layers_fit_atlas() {
+for item in world::ITEM_ROM {
+assert!((item.texture_layer as u32) < ATLAS_LAYER_COUNT);
+}
+}
 }

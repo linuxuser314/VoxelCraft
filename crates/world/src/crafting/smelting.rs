@@ -9,7 +9,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::{
-    BLOCK_AIR, ITEM_ROM, ItemKind, RomId, SLUG_INDEX, SMELTING_ROM, SlotStack, lookup_slug,
+    BLOCK_AIR, ITEM_ROM, ItemKind, RomId, SLUG_INDEX, SMELTING_FUELS, SMELTING_RECIPES, SlotStack,
+    lookup_slug,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{BlockRegistry, FURNACE_SMELT_TICKS, ItemRegistry};
@@ -147,10 +148,9 @@ impl Default for SmeltingTable {
 }
 
 impl SmeltingTable {
-    /// Constructs a zero-`fs`, zero-allocation smelting registry backed by `SMELTING_ROM`.
+    /// Constructs a zero-`fs`, O(1) smelting registry backed directly by `.rodata`
+    /// (`defs::SMELTING_RECIPES` and `defs::SMELTING_FUELS`).
     pub fn new() -> Self {
-        // WIP: `SMELTING_ROM` currently encodes recipes only; fuel burn times and remainders
-        // remain in `assets/smelting.json` via `load_from_file` until added to ROM codegen.
         Self {
             recipes: FxHashMap::default(),
             fuels: FxHashMap::default(),
@@ -347,33 +347,33 @@ impl SmeltingTable {
     #[inline]
     pub fn recipe(&self, input: ItemKind) -> Option<SmeltRecipe> {
         if self.is_rom {
-            return SMELTING_ROM
-                .iter()
-                .find_map(|&(rom_in, rom_out, cook_ticks, xp)| {
-                    let in_kind = rom_id_to_item_kind(rom_in)?;
-                    if in_kind != input {
-                        return None;
-                    }
-                    let out_kind = rom_id_to_item_kind(rom_out)?;
-                    Some(SmeltRecipe {
-                        output: SlotStack {
-                            kind: out_kind,
-                            count: 1,
-                            flags: 0,
-                            extra: None,
-                        },
-                        cook_ticks,
-                        // WHY: `SMELTING_ROM` stores fractional vanilla XP (`f32`), while
-                        // `SmeltRecipe::xp` is integer `u16`; ceiling preserves non-zero XP awards.
-                        xp: xp.max(0.0).ceil() as u16,
-                    })
-                });
+            return SMELTING_RECIPES.iter().find_map(|r| {
+                if r.input != input {
+                    return None;
+                }
+                Some(SmeltRecipe {
+                    output: SlotStack {
+                        kind: r.output,
+                        count: r.count,
+                        flags: 0,
+                        extra: None,
+                    },
+                    cook_ticks: r.cook_ticks,
+                    xp: r.xp,
+                })
+            });
         }
         self.recipes.get(&input).copied()
     }
 
     #[inline]
     pub fn fuel_ticks(&self, fuel: ItemKind) -> u16 {
+        if self.is_rom {
+            return SMELTING_FUELS
+                .iter()
+                .find_map(|f| (f.item == fuel).then_some(f.burn_ticks))
+                .unwrap_or(0);
+        }
         self.fuels.get(&fuel).copied().unwrap_or(0)
     }
 
@@ -385,6 +385,12 @@ impl SmeltingTable {
     /// Returns the leftover container item when a fuel is consumed (e.g. `lava_bucket` -> `bucket`).
     #[inline]
     pub fn fuel_remainder(&self, fuel: ItemKind) -> Option<ItemKind> {
+        if self.is_rom {
+            return SMELTING_FUELS
+                .iter()
+                .find_map(|f| (f.item == fuel).then_some(f.remainder))
+                .flatten();
+        }
         self.fuel_remainders.get(&fuel).copied()
     }
 
