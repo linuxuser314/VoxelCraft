@@ -9,10 +9,14 @@ pub mod canvas;
 pub mod items_food_tools;
 pub mod items_materials;
 pub mod rom_data;
+pub mod smelting;
+pub mod tags;
 pub mod types;
 
 pub use block_ids::*;
 pub use rom_data::*;
+pub use smelting::*;
+pub use tags::*;
 pub use types::*;
 
 use canvas::{Canvas, Rgb, SIZE};

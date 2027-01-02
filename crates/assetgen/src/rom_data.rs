@@ -1,7 +1,7 @@
-//! Single-source-of-truth `.rodata` tables for blocks, items, slug lookup, and smelting.
+//! Single-source-of-truth `.rodata` tables for blocks, items, and slug lookup.
 //!
-// WIP: Seam 2 moves `world::defs::{tags, smelting, recipes}` here (reconciling `SMELTING_ROM`
-// vs `SMELTING_RECIPES`), and Seam 3 replaces raw layer indices with typed `TextureId` keys.
+// WIP: Seam 2B moves `world::defs::recipes` here, and Seam 3 replaces raw layer indices
+// with typed `TextureId` keys.
 
 use crate::types::{
     BlockInteraction as BI, BlockRomEntry, ItemRomEntry, RenderMode as RM, RomId, ToolKind as TK,
@@ -519,40 +519,8 @@ pub const SLUG_INDEX: &[(&'static str, RomId)] = &[
     ("wooden_sword", RomId(0x8026)),
 ];
 
-/// Static `.rodata` furnace smelting recipes: `(input_item, output_item, cook_ticks, xp)`.
-#[rustfmt::skip]
-pub const SMELTING_ROM: &[(RomId, RomId, u16, f32)] = &[
-    (RomId(0x8001), RomId(0x8008), 200, 0.7), // raw_iron -> iron_ingot
-    (RomId(0x8002), RomId(0x800A), 200, 1.0), // raw_gold -> gold_ingot
-    (RomId(0x8003), RomId(0x800C), 200, 0.7), // raw_copper -> copper_ingot
-    (RomId(0x806B), RomId(0x8008), 200, 0.7), // iron_ore -> iron_ingot
-    (RomId(0x8073), RomId(0x8008), 200, 0.7), // deepslate_iron_ore -> iron_ingot
-    (RomId(0x806C), RomId(0x800A), 200, 1.0), // gold_ore -> gold_ingot
-    (RomId(0x8074), RomId(0x800A), 200, 1.0), // deepslate_gold_ore -> gold_ingot
-    (RomId(0x8071), RomId(0x800C), 200, 0.7), // copper_ore -> copper_ingot
-    (RomId(0x8079), RomId(0x800C), 200, 0.7), // deepslate_copper_ore -> copper_ingot
-    (RomId(0x806A), RomId(0x8000), 200, 0.1), // coal_ore -> coal
-    (RomId(0x8072), RomId(0x8000), 200, 0.1), // deepslate_coal_ore -> coal
-    (RomId(0x806D), RomId(0x8004), 200, 1.0), // diamond_ore -> diamond
-    (RomId(0x8075), RomId(0x8004), 200, 1.0), // deepslate_diamond_ore -> diamond
-    (RomId(0x8070), RomId(0x8007), 200, 1.0), // emerald_ore -> emerald
-    (RomId(0x8078), RomId(0x8007), 200, 1.0), // deepslate_emerald_ore -> emerald
-    (RomId(0x806F), RomId(0x8006), 200, 0.2), // lapis_ore -> lapis_lazuli
-    (RomId(0x8077), RomId(0x8006), 200, 0.2), // deepslate_lapis_ore -> lapis_lazuli
-    (RomId(0x806E), RomId(0x8005), 200, 0.7), // redstone_ore -> redstone
-    (RomId(0x8076), RomId(0x8005), 200, 0.7), // deepslate_redstone_ore -> redstone
-    (RomId(0x8086), RomId(0x805D), 200, 0.1), // cobblestone -> stone
-    (RomId(0x805D), RomId(0x8087), 200, 0.1), // stone -> smooth_stone
-    (RomId(0x8066), RomId(0x8064), 200, 0.1), // sand -> glass
-    (RomId(0x8011), RomId(0x8012), 200, 0.3), // clay_ball -> brick
-    (RomId(0x8062), RomId(0x800E), 200, 0.15), // oak_log -> charcoal
-    (RomId(0x807B), RomId(0x800E), 200, 0.15), // birch_log -> charcoal
-    (RomId(0x807E), RomId(0x800E), 200, 0.15), // spruce_log -> charcoal
-    (RomId(0x80A6), RomId(0x800E), 200, 0.15), // stripped_oak_log -> charcoal
-    (RomId(0x80A7), RomId(0x800E), 200, 0.15), // stripped_birch_log -> charcoal
-    (RomId(0x80A8), RomId(0x800E), 200, 0.15), // stripped_spruce_log -> charcoal
-    (RomId(0x8022), RomId(0x8023), 200, 0.35), // potato -> baked_potato
-];
+// KEEP: Retired the 30-entry `SMELTING_ROM` tuple table; canonical smelting recipes and fuels
+// now live in `crate::smelting::{SMELTING_RECIPES, SMELTING_FUELS}`.
 
 #[cfg(test)]
 mod tests {
@@ -600,14 +568,4 @@ mod tests {
         assert_eq!(lookup_slug(SLUG_INDEX, "air"), Some(RomId::AIR));
     }
 
-    #[test]
-    fn smelting_rom_references_valid_items() {
-        for &(input, output, cook_ticks, _xp) in SMELTING_ROM {
-            assert!(input.is_item());
-            assert!(output.is_item());
-            assert!(input.item_index().unwrap() < ITEM_ROM.len());
-            assert!(output.item_index().unwrap() < ITEM_ROM.len());
-            assert!(cook_ticks > 0);
-        }
-    }
 }

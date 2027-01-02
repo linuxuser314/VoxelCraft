@@ -1,9 +1,20 @@
+use assetgen::smelting::{SMELTING_FUELS, SMELTING_RECIPES};
 use rustc_hash::FxHashMap;
 
-use crate::{
-    BLOCK_AIR, ITEM_ROM, ItemKind, RomId, SLUG_INDEX, SMELTING_FUELS, SMELTING_RECIPES, SlotStack,
-    lookup_slug,
-};
+use crate::{BLOCK_AIR, ITEM_ROM, ItemKind, RomId, SLUG_INDEX, SlotStack, lookup_slug};
+
+// WHY: Maps `ItemKind` directly to canonical `RomId` (block indices for `ItemKind::Block`,
+// bit-15 item IDs for `ItemKind::Item`) so ROM smelting lookups compare `u16` values directly.
+#[inline]
+fn item_kind_to_rom_id(kind: ItemKind) -> Option<RomId> {
+    match kind {
+        ItemKind::Block(id) => RomId::block(id as u16),
+        ItemKind::Item(id) => {
+            let rom = RomId(id);
+            rom.is_item().then_some(rom)
+        }
+    }
+}
 
 fn rom_id_to_item_kind(rom_id: RomId) -> Option<ItemKind> {
     if let Some(item_idx) = rom_id.item_index() {
@@ -37,8 +48,8 @@ pub struct SmeltRecipe {
 /// Alias matching the Seam 3.1 registry naming while preserving existing `SmeltingTable` callers.
 pub type SmeltingRegistry = SmeltingTable;
 
-/// Data-driven smelting & fuel lookup table backed by `.rodata` (`SMELTING_ROM`) by default,
-/// with optional `assets/smelting.json` override on non-wasm32 targets.
+/// Data-driven smelting & fuel lookup table backed by `.rodata`
+/// (`assetgen::smelting::{SMELTING_RECIPES, SMELTING_FUELS}`) by default.
 #[derive(Clone, Debug)]
 pub struct SmeltingTable {
     recipes: FxHashMap<ItemKind, SmeltRecipe>,
@@ -58,7 +69,7 @@ impl Default for SmeltingTable {
 
 impl SmeltingTable {
     /// Constructs a zero-`fs`, O(1) smelting registry backed directly by `.rodata`
-    /// (`defs::SMELTING_RECIPES` and `defs::SMELTING_FUELS`).
+    /// (`assetgen::smelting::{SMELTING_RECIPES, SMELTING_FUELS}`).
     pub fn new() -> Self {
         Self {
             recipes: FxHashMap::default(),
@@ -104,13 +115,15 @@ impl SmeltingTable {
     #[inline]
     pub fn recipe(&self, input: ItemKind) -> Option<SmeltRecipe> {
         if self.is_rom {
+            let target = item_kind_to_rom_id(input)?;
             return SMELTING_RECIPES.iter().find_map(|r| {
-                if r.input != input {
+                if r.input != target {
                     return None;
                 }
+                let output_kind = rom_id_to_item_kind(r.output)?;
                 Some(SmeltRecipe {
                     output: SlotStack {
-                        kind: r.output,
+                        kind: output_kind,
                         count: r.count,
                         flags: 0,
                         extra: None,
@@ -126,9 +139,12 @@ impl SmeltingTable {
     #[inline]
     pub fn fuel_ticks(&self, fuel: ItemKind) -> u16 {
         if self.is_rom {
+            let Some(target) = item_kind_to_rom_id(fuel) else {
+                return 0;
+            };
             return SMELTING_FUELS
                 .iter()
-                .find_map(|f| (f.item == fuel).then_some(f.burn_ticks))
+                .find_map(|f| (f.item == target).then_some(f.burn_ticks))
                 .unwrap_or(0);
         }
         self.fuels.get(&fuel).copied().unwrap_or(0)
@@ -143,10 +159,12 @@ impl SmeltingTable {
     #[inline]
     pub fn fuel_remainder(&self, fuel: ItemKind) -> Option<ItemKind> {
         if self.is_rom {
+            let target = item_kind_to_rom_id(fuel)?;
             return SMELTING_FUELS
                 .iter()
-                .find_map(|f| (f.item == fuel).then_some(f.remainder))
-                .flatten();
+                .find_map(|f| (f.item == target).then_some(f.remainder))
+                .flatten()
+                .and_then(rom_id_to_item_kind);
         }
         self.fuel_remainders.get(&fuel).copied()
     }
@@ -208,6 +226,22 @@ mod tests {
             table.blaze_powder(),
             items.id_by_name("blaze_powder").map(ItemKind::Item)
         );
+
+        let iron_pickaxe = ItemKind::Item(items.id_by_name("iron_pickaxe").unwrap());
+        let iron_nugget = ItemKind::Item(items.id_by_name("iron_nugget").unwrap());
+        assert_eq!(table.recipe(iron_pickaxe).unwrap().output.kind, iron_nugget);
+
+        let coal = ItemKind::Item(items.id_by_name("coal").unwrap());
+        let lava_bucket = ItemKind::Item(items.id_by_name("lava_bucket").unwrap());
+        let bucket = ItemKind::Item(items.id_by_name("bucket").unwrap());
+        assert_eq!(table.fuel_ticks(ItemKind::Block(BLOCK_OAK_LOG)), 300);
+        assert_eq!(table.fuel_ticks(coal), 1_600);
+        assert_eq!(table.fuel_ticks(lava_bucket), 20_000);
+        assert_eq!(table.fuel_remainder(lava_bucket), Some(bucket));
+
+        assert_eq!(table.recipe(ItemKind::Block(BLOCK_AIR)), None);
+        assert_eq!(table.fuel_ticks(ItemKind::Block(BLOCK_AIR)), 0);
+        assert_eq!(table.fuel_remainder(ItemKind::Block(BLOCK_AIR)), None);
 
         let empty = SmeltingTable::empty();
         assert_eq!(empty.recipe(raw_iron), None);

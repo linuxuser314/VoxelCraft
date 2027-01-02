@@ -2,8 +2,9 @@ use crate::{ItemRegistry, SlotStack};
 
 use super::{ContainerMeta, SmeltingTable};
 
-/// Standard furnace cook time in 20 TPS server ticks (10.0 seconds per item).
-pub const FURNACE_SMELT_TICKS: u16 = 200;
+// KEEP: Re-exported from `assetgen::smelting` so `world::container::FURNACE_SMELT_TICKS`
+// and `world::FURNACE_SMELT_TICKS` remain intact from the single `.rodata` definition.
+pub use assetgen::smelting::FURNACE_SMELT_TICKS;
 
 /// Furnace slot indices.
 pub const FURNACE_SLOT_INPUT: usize = 0;
