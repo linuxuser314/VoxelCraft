@@ -495,3 +495,242 @@ fn move_axis(body: &mut MobBody, world: &World, axis: usize, delta: f32) -> bool
     }
     hit
 }
+
+pub const PIG_MAX_HEALTH: u8 = 10;
+const PIG_WALK_SPEED: f32 = 1.8;
+const PIG_TURN_RATE: f32 = 3.5;
+
+/// Network snapshot sent when a mob spawns or enters view.
+#[derive(Clone, Copy, Debug)]
+pub struct MobSnapshot {
+    pub id: u64,
+    pub kind: MobKind,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub walking: bool,
+    pub health: u8,
+    pub max_health: u8,
+}
+
+/// Compact per-tick update for an active mob.
+#[derive(Clone, Copy, Debug)]
+pub struct MobUpdate {
+    pub id: u64,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub walking: bool,
+    pub health: u8,
+}
+
+/// Server-authoritative AI mob entity backed by `MobBody`.
+#[derive(Clone, Copy, Debug)]
+pub struct MobEntity {
+    pub id: u64,
+    pub body: MobBody,
+    pub health: u8,
+    pub max_health: u8,
+    pub walking: bool,
+    target_yaw: f32,
+    state_timer: f32,
+}
+
+impl MobEntity {
+    #[inline]
+    pub fn snapshot(&self) -> MobSnapshot {
+        MobSnapshot {
+            id: self.id,
+            kind: self.body.kind,
+            pos: self.body.pos.to_array(),
+            yaw: self.body.yaw,
+            walking: self.walking,
+            health: self.health,
+            max_health: self.max_health,
+        }
+    }
+
+    #[inline]
+    pub fn update(&self) -> MobUpdate {
+        MobUpdate {
+            id: self.id,
+            pos: self.body.pos.to_array(),
+            yaw: self.body.yaw,
+            walking: self.walking,
+            health: self.health,
+        }
+    }
+}
+
+/// Pool of passive AI mobs simulated on the server using `step_mob_body`.
+pub struct MobPool {
+    entities: Vec<MobEntity>,
+    next_id: u64,
+    rng_state: u64,
+}
+
+impl Default for MobPool {
+    fn default() -> Self {
+        Self::new(0x5049_4753_5F52_4E47)
+    }
+}
+
+impl MobPool {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            entities: Vec::new(),
+            next_id: 1,
+            rng_state: seed,
+        }
+    }
+
+    #[inline]
+    pub fn entities(&self) -> &[MobEntity] {
+        &self.entities
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entities.len()
+    }
+
+    fn next_f32(&mut self) -> f32 {
+        self.rng_state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng_state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        ((z >> 40) as f32) / ((1u32 << 24) as f32)
+    }
+
+    /// Spawns a pig at world-space feet coordinates and returns its initial snapshot.
+    pub fn spawn_pig(&mut self, feet_pos: Vec3) -> MobSnapshot {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let mut body = MobBody::new(MobKind::Pig, feet_pos);
+        let yaw = self.next_f32() * std::f32::consts::TAU;
+        body.yaw = yaw;
+        let entity = MobEntity {
+            id,
+            body,
+            health: PIG_MAX_HEALTH,
+            max_health: PIG_MAX_HEALTH,
+            walking: false,
+            target_yaw: yaw,
+            state_timer: 0.5 + self.next_f32() * 2.5,
+        };
+        self.entities.push(entity);
+        entity.snapshot()
+    }
+
+    /// Removes all mobs located inside the unloaded chunk column `(pos.x, pos.z)` and vertical slice `pos.y`.
+    pub fn unload_chunk(&mut self, pos: crate::ChunkPos) -> Vec<u64> {
+        let mut removed = Vec::new();
+        let mut i = 0;
+        while i < self.entities.len() {
+            let p = self.entities[i].body.pos;
+            let cx = (p.x / CHUNK_SIZE as f32).floor() as i32;
+            let cy = (p.y / CHUNK_SIZE as f32).floor() as i32;
+            let cz = (p.z / CHUNK_SIZE as f32).floor() as i32;
+            if cx == pos.x && cy == pos.y && cz == pos.z {
+                removed.push(self.entities[i].id);
+                self.entities.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        removed
+    }
+
+    /// Advances all mobs by `dt` seconds with simple turn-then-walk random wander AI.
+    pub fn tick(&mut self, dt: f32, world: &World) -> Vec<MobUpdate> {
+        let mut updates = Vec::with_capacity(self.entities.len());
+        let len = self.entities.len();
+        for i in 0..len {
+            let mut next_yaw = None;
+            let mut next_duration = None;
+
+            {
+                let e = &mut self.entities[i];
+                e.state_timer -= dt;
+                if e.state_timer <= 0.0 {
+                    e.walking = !e.walking;
+                    if e.walking {
+                        next_yaw = Some(0.0);
+                        next_duration = Some(0.0);
+                    } else {
+                        next_duration = Some(0.0);
+                    }
+                }
+            }
+
+            // Pick randomized angle/duration outside the entity borrow.
+            if next_yaw.is_some() {
+                let yaw = self.next_f32() * std::f32::consts::TAU;
+                let dur = 1.5 + self.next_f32() * 3.0;
+                let e = &mut self.entities[i];
+                e.target_yaw = yaw;
+                e.state_timer = dur;
+            } else if next_duration.is_some() {
+                let dur = 1.0 + self.next_f32() * 2.5;
+                self.entities[i].state_timer = dur;
+            }
+
+            let e = &mut self.entities[i];
+            let mut wish_dir = Vec3::ZERO;
+            let mut jump = false;
+
+            if e.walking {
+                // Smoothly rotate toward the chosen wander heading before moving forward.
+                let diff = wrap_angle_pi(e.target_yaw - e.body.yaw);
+                let max_step = PIG_TURN_RATE * dt;
+                e.body.yaw += diff.clamp(-max_step, max_step);
+
+                let fwd = Vec3::new(e.body.yaw.cos(), 0.0, e.body.yaw.sin());
+                wish_dir = fwd;
+
+                // Hop over 1-block ledges directly ahead.
+                let probe = e.body.pos + fwd * (e.body.half_width + 0.35);
+                let px = probe.x.floor() as i32;
+                let py = e.body.pos.y.floor() as i32;
+                let pz = probe.z.floor() as i32;
+                let blocked_feet = matches!(
+                    world.sample_block(px, py, pz),
+                    VoxelSample::Loaded(id) if is_block_solid(id)
+                );
+                let clear_head = matches!(
+                    world.sample_block(px, py + 1, pz),
+                    VoxelSample::Loaded(id) if !is_block_solid(id)
+                );
+                if blocked_feet && clear_head && e.body.on_ground {
+                    jump = true;
+                }
+            }
+
+            let input = MobMoveInput {
+                wish_dir,
+                move_speed: PIG_WALK_SPEED,
+                vertical_axis: 0.0,
+                jump,
+                fly_vertical_speed: 0.0,
+            };
+            step_mob_body(&mut e.body, input, world, dt);
+            updates.push(e.update());
+        }
+        updates
+    }
+}
+
+#[inline]
+fn wrap_angle_pi(mut angle: f32) -> f32 {
+    while angle > std::f32::consts::PI {
+        angle -= std::f32::consts::TAU;
+    }
+    while angle < -std::f32::consts::PI {
+        angle += std::f32::consts::TAU;
+    }
+    angle
+}

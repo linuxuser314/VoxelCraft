@@ -1,6 +1,7 @@
 pub mod camera;
 pub mod drops;
 pub mod mesh;
+pub mod mobs;
 mod pipelines;
 pub mod textures;
 
@@ -14,7 +15,7 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 use world::{
     BLOCKS_JSON_PATH, BlockRegistry, CHUNK_SIZE, ChunkData, ChunkPos, DropSnapshot, DropUpdate,
-    ITEMS_JSON_PATH, ItemRegistry, World,
+    ITEMS_JSON_PATH, ItemRegistry, MobSnapshot, MobUpdate, World,
 };
 
 use crate::telemetry::{DebugMetrics, RenderStats};
@@ -22,6 +23,7 @@ use crate::ui::UiOverlay;
 use camera::{Camera, Frustum};
 use drops::{ClientDropMirror, DropRenderer};
 use mesh::{ChunkMeshData, MeshBuffers, mesh_chunk};
+use mobs::{ClientMobMirror, MobRenderer};
 use pipelines::{RenderPipelines, create_depth_view};
 use textures::BlockTextures;
 
@@ -150,6 +152,8 @@ pub struct Renderer {
     dirty_chunks: FxHashSet<ChunkPos>,
     drop_mirror: ClientDropMirror,
     drop_renderer: DropRenderer,
+    mob_mirror: ClientMobMirror,
+    mob_renderer: MobRenderer,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -308,6 +312,12 @@ impl Renderer {
             &items,
         );
 
+        let mob_renderer = MobRenderer::new(
+            &device,
+            config.format,
+            &pipelines.bind_group_layout,
+        );
+
         let RenderPipelines {
             opaque_pipeline,
             cutout_pipeline,
@@ -327,6 +337,8 @@ impl Renderer {
             dirty_chunks: FxHashSet::default(),
             drop_mirror: ClientDropMirror::new(),
             drop_renderer,
+            mob_mirror: ClientMobMirror::new(),
+            mob_renderer,
             surface,
             device,
             queue,
@@ -396,6 +408,22 @@ impl Renderer {
 
     pub fn advance_drops(&mut self, dt: f32) {
         self.drop_mirror.advance(dt);
+    }
+
+    pub fn on_mob_spawned(&mut self, snap: MobSnapshot) {
+        self.mob_mirror.on_spawned(snap);
+    }
+
+    pub fn on_mobs_updated(&mut self, updates: &[MobUpdate]) {
+        self.mob_mirror.on_updated(updates);
+    }
+
+    pub fn on_mobs_removed(&mut self, ids: &[u64]) {
+        self.mob_mirror.on_removed(ids);
+    }
+
+    pub fn advance_mobs(&mut self, dt: f32) {
+        self.mob_mirror.advance(dt);
     }
 
     pub fn render_stats(&self) -> RenderStats {
@@ -672,6 +700,14 @@ impl Renderer {
             &self.items,
         );
 
+        self.mob_renderer.prepare(
+            &self.device,
+            &self.queue,
+            &self.mob_mirror,
+            &self.camera,
+            &frustum,
+        );
+
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture
@@ -772,6 +808,11 @@ impl Renderer {
             let (drop_draws, drop_tris) = self.drop_renderer.render(&mut pass, &self.bind_group);
             draw_calls += drop_draws;
             triangles += drop_tris;
+
+            // 1c2. AI mobs (pigs)
+            let (mob_draws, mob_tris) = self.mob_renderer.render(&mut pass, &self.bind_group);
+            draw_calls += mob_draws;
+            triangles += mob_tris;
 
             // 1d. Translucent blocks (water — back-to-front alpha blended)
             let mut translucent_list: Vec<(&ChunkMesh, f32)> = visible

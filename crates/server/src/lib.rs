@@ -14,7 +14,7 @@ use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockRegistry, ChunkPos, ContainerData,
     CraftingGrid, CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind,
     DropPool, DropTable, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, ItemKind, ItemRegistry,
-    PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry, SMELTING_JSON_PATH, SlotDelta,
+    MobPool, PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry, SMELTING_JSON_PATH, SlotDelta,
     SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, can_harvest_block,
     compute_break_ticks, is_block_solid,
 };
@@ -77,6 +77,8 @@ struct ServerState {
     drop_table: DropTable,
     world: World,
     drops: DropPool,
+    mobs: MobPool,
+    pigs_spawned: bool,
     inventory: PlayerInventory,
     crafting: CraftingGrid,
     crafting_mode: CraftingMode,
@@ -223,6 +225,63 @@ impl ServerState {
         }
         if inv_changed {
             self.send_inventory_delta(inv_deltas, None, tx);
+        }
+    }
+
+    fn find_surface_y(&self, wx: i32, wz: i32) -> Option<i32> {
+        let top = WORLD_HEIGHT_CHUNKS * 16 - 1;
+        for wy in (1..=top).rev() {
+            let VoxelSample::Loaded(id) = self.world.sample_block(wx, wy, wz) else {
+                return None;
+            };
+            if is_block_solid(id) {
+                return Some(wy + 1);
+            }
+        }
+        None
+    }
+
+    fn try_spawn_initial_pigs(&mut self, tx: &Sender<ServerToClient>) {
+        if self.pigs_spawned {
+            return;
+        }
+        let Some(player_pos) = self.player_pos else {
+            return;
+        };
+        let px = player_pos.x.floor() as i32;
+        let pz = player_pos.z.floor() as i32;
+
+        // WHY: Spawn a small starter herd once the terrain near the player is loaded.
+        let mut spawned = 0;
+        for _ in 0..24 {
+            if spawned >= 6 {
+                break;
+            }
+            let ox = ((self.next_f32() * 2.0 - 1.0) * 18.0) as i32;
+            let oz = ((self.next_f32() * 2.0 - 1.0) * 18.0) as i32;
+            let wx = px + ox;
+            let wz = pz + oz;
+            if let Some(wy) = self.find_surface_y(wx, wz) {
+                let snap = self
+                    .mobs
+                    .spawn_pig(Vec3::new(wx as f32 + 0.5, wy as f32, wz as f32 + 0.5));
+                let _ = tx.send(ServerToClient::MobSpawned(snap));
+                spawned += 1;
+            }
+        }
+        if spawned > 0 {
+            self.pigs_spawned = true;
+        }
+    }
+
+    fn tick_mobs(&mut self, dt: f32, tx: &Sender<ServerToClient>) {
+        self.try_spawn_initial_pigs(tx);
+        if self.mobs.is_empty() {
+            return;
+        }
+        let updates = self.mobs.tick(dt, &self.world);
+        if !updates.is_empty() {
+            let _ = tx.send(ServerToClient::MobsUpdated(updates));
         }
     }
 
@@ -615,6 +674,8 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         drop_table,
         world: World::new(),
         drops: DropPool::new(),
+        mobs: MobPool::new((seed as u64) ^ 0x5049_4753_0000_0001),
+        pigs_spawned: false,
         // Start with an empty hotbar/inventory now that Creative catalog & crafting exist.
         inventory: PlayerInventory::new(),
         crafting: CraftingGrid::new_2x2(),
@@ -686,6 +747,7 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         while now >= next_tick && catchup < MAX_CATCHUP_TICKS {
             state.tick_count = state.tick_count.wrapping_add(1);
             state.tick_drops(SERVER_TICK_DT, &tx);
+            state.tick_mobs(SERVER_TICK_DT, &tx);
             state.tick_containers(&tx);
             next_tick += SERVER_TICK_DURATION;
             catchup += 1;
@@ -710,6 +772,7 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
             .collect();
 
         let mut unloaded_drop_ids = Vec::new();
+        let mut unloaded_mob_ids = Vec::new();
         for (cx, cz) in to_unload {
             loaded_columns.remove(&(cx, cz));
             for cy in 0..WORLD_HEIGHT_CHUNKS {
@@ -720,6 +783,7 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
                 };
                 state.world.unload_chunk(pos);
                 unloaded_drop_ids.extend(state.drops.unload_chunk(pos));
+                unloaded_mob_ids.extend(state.mobs.unload_chunk(pos));
                 if tx.send(ServerToClient::ChunkUnloaded(pos)).is_err() {
                     return;
                 }
@@ -728,6 +792,13 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         if !unloaded_drop_ids.is_empty()
             && tx
                 .send(ServerToClient::DropsRemoved(unloaded_drop_ids))
+                .is_err()
+        {
+            return;
+        }
+        if !unloaded_mob_ids.is_empty()
+            && tx
+                .send(ServerToClient::MobsRemoved(unloaded_mob_ids))
                 .is_err()
         {
             return;

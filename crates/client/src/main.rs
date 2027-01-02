@@ -198,6 +198,15 @@ impl App {
                 Ok(ServerToClient::DropPickedUp { id, .. }) => {
                     renderer.on_drop_picked_up(id);
                 }
+                Ok(ServerToClient::MobSpawned(snap)) => {
+                    renderer.on_mob_spawned(snap);
+                }
+                Ok(ServerToClient::MobsUpdated(updates)) => {
+                    renderer.on_mobs_updated(&updates);
+                }
+                Ok(ServerToClient::MobsRemoved(ids)) => {
+                    renderer.on_mobs_removed(&ids);
+                }
                 Ok(ServerToClient::GameModeChanged(mode)) => {
                     self.ui
                         .set_authoritative_game_mode(mode, self.window.as_deref());
@@ -376,6 +385,7 @@ impl ApplicationHandler for App {
 
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.advance_drops(dt);
+                    renderer.advance_mobs(dt);
                     let fall_damage = self.player.update(dt, renderer.world());
                     if fall_damage > 0 {
                         let _ = self

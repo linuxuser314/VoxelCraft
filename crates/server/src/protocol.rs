@@ -1,7 +1,7 @@
 use world::{
     ChunkData, ChunkPos, ContainerAction, ContainerSlot, ContainerSnapshot, CraftingSnapshot,
     CreativeCatalogAction, DragDistributeMode, DropKind, DropSnapshot, DropUpdate, GameMode,
-    InventorySnapshot, SlotClickAction, SlotDelta, SlotStack,
+    InventorySnapshot, MobSnapshot, MobUpdate, SlotClickAction, SlotDelta, SlotStack,
 };
 
 pub enum ClientToServer {
@@ -100,6 +100,9 @@ pub enum ServerToClient {
         kind: DropKind,
         count: u16,
     },
+    MobSpawned(MobSnapshot),
+    MobsUpdated(Vec<MobUpdate>),
+    MobsRemoved(Vec<u64>),
     GameModeChanged(GameMode),
     PlayerHealthChanged {
         health: u8,
