@@ -1,7 +1,9 @@
-use crate::{ItemKind, ItemRegistry, ToolKind};
+use crate::{BLOCK_ROM, ITEM_ROM, ItemKind, ItemRegistry, SLUG_INDEX, ToolKind, lookup_slug};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 pub const BLOCKS_JSON_PATH: &str = "assets/blocks.json";
@@ -311,6 +313,7 @@ pub struct BlockDef {
     pub textures: TextureSpec,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Deserialize)]
 struct BlocksFile {
     blocks: Vec<BlockDef>,
@@ -426,18 +429,73 @@ pub fn compute_break_ticks(
     Some(ticks.max(1))
 }
 
-/// Runtime block registry loaded from `assets/blocks.json`.
+const fn build_rom_block_table() -> [ResolvedBlock; 256] {
+    let mut table = [ResolvedBlock::UNDEFINED; 256];
+    let mut idx = 1; // Skip index 0 (BLOCK_AIR).
+    while idx < BLOCK_ROM.len() {
+        let entry = &BLOCK_ROM[idx];
+        let id = entry.id.0;
+        if id != 0 && id <= u8::MAX as u16 {
+            table[id as usize] = ResolvedBlock {
+                defined: true,
+                // WHY: `BLOCK_ROM` omits legacy `mine_ticks`; break times use `hardness` via `compute_break_ticks`.
+                mine_ticks: None,
+                hardness: entry.hardness,
+                preferred_tool: entry.preferred_tool,
+                min_tier: entry.min_tier,
+                render: entry.render,
+                cull_same: entry.cull_same,
+                interact: entry.interact,
+                tiles: BlockFaceTiles::unique(
+                    entry.face_textures[0] as u32,
+                    entry.face_textures[1] as u32,
+                    entry.face_textures[2] as u32,
+                    entry.face_textures[3] as u32,
+                    entry.face_textures[4] as u32,
+                    entry.face_textures[5] as u32,
+                ),
+            };
+        }
+        idx += 1;
+    }
+    table
+}
+
+const ROM_BLOCK_TABLE: [ResolvedBlock; 256] = build_rom_block_table();
+
+/// Runtime block registry backed by `.rodata` (`BLOCK_ROM` / `SLUG_INDEX`) by default,
+/// with optional `assets/blocks.json` override on non-wasm32 targets.
 /// Immutable after startup so Rayon meshing workers can share `&BlockRegistry` lock-free.
 pub struct BlockRegistry {
     table: [ResolvedBlock; 256],
+    // KEEP: Populated only by `load_from_file` until legacy texture-asset callers are removed.
     pub texture_files: Vec<String>,
     pub definitions: Vec<BlockDef>,
     by_name: FxHashMap<String, u8>,
+    is_rom: bool,
+}
+
+impl Default for BlockRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BlockRegistry {
-    /// Loads and validates block definitions from a JSON file.
+    /// Constructs a zero-`fs`, zero-allocation registry directly from `.rodata` ROM tables.
+    pub fn new() -> Self {
+        Self {
+            table: ROM_BLOCK_TABLE,
+            texture_files: Vec::new(),
+            definitions: Vec::new(),
+            by_name: FxHashMap::default(),
+            is_rom: true,
+        }
+    }
+
+    /// Loads and validates block definitions from a JSON file (optional native override).
     /// Panics if the file is missing, unreadable, malformed, or contains conflicting IDs/names.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_from_file<P: AsRef<Path>>(path: P) -> Self {
         let path = path.as_ref();
         let raw = fs::read_to_string(path).unwrap_or_else(|e| {
@@ -544,6 +602,7 @@ impl BlockRegistry {
             texture_files,
             definitions: parsed.blocks,
             by_name,
+            is_rom: false,
         }
     }
 
@@ -559,10 +618,41 @@ impl BlockRegistry {
     }
 
     pub fn id_by_name(&self, name: &str) -> Option<u8> {
+        if self.is_rom {
+            if let Some(rom_id) = lookup_slug(SLUG_INDEX, name) {
+                if let Some(block_idx) = rom_id.block_index() {
+                    return u8::try_from(block_idx).ok().filter(|&id| id != BLOCK_AIR);
+                }
+                if let Some(item_idx) = rom_id.item_index()
+                    && let Some(block_id) = ITEM_ROM.get(item_idx).and_then(|e| e.places_block)
+                    && let Ok(id_u8) = u8::try_from(block_id.0)
+                    && id_u8 != BLOCK_AIR
+                    && BLOCK_ROM.get(id_u8 as usize).is_some_and(|e| e.slug == name)
+                {
+                    return Some(id_u8);
+                }
+            }
+            // WHY: Some block slugs (e.g. `"brick"`) collide with non-block item slugs in
+            // `SLUG_INDEX`, which resolves to the item `RomId` rather than the block entry.
+            return BLOCK_ROM
+                .iter()
+                .skip(1)
+                .find(|entry| entry.slug == name)
+                .and_then(|entry| u8::try_from(entry.id.0).ok());
+        }
         self.by_name.get(name).copied()
     }
 
     pub fn name(&self, block_id: u8) -> Option<&str> {
+        if self.is_rom {
+            if block_id == BLOCK_AIR {
+                return None;
+            }
+            return BLOCK_ROM
+                .get(block_id as usize)
+                .filter(|entry| entry.id.0 == block_id as u16)
+                .map(|entry| entry.slug);
+        }
         self.definitions
             .iter()
             .find(|def| def.id == block_id)
@@ -573,9 +663,12 @@ impl BlockRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use crate::ITEMS_JSON_PATH;
+    #[cfg(not(target_arch = "wasm32"))]
     use std::path::PathBuf;
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn workspace_asset(rel: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -583,9 +676,30 @@ mod tests {
     }
 
     fn load_registries() -> (BlockRegistry, ItemRegistry) {
+        (BlockRegistry::default(), ItemRegistry::default())
+    }
+
+    #[test]
+    fn rom_block_registry_zero_fs_lookups_and_shadowed_brick() {
+        let blocks = BlockRegistry::new();
+        assert_eq!(blocks.id_by_name("air"), None);
+        assert_eq!(blocks.name(BLOCK_AIR), None);
+        assert_eq!(blocks.id_by_name("stone"), Some(BLOCK_STONE));
+        assert_eq!(blocks.name(BLOCK_STONE), Some("stone"));
+        assert_eq!(blocks.id_by_name("brick"), Some(BLOCK_BRICK));
+        assert_eq!(blocks.name(BLOCK_BRICK), Some("brick"));
+        assert_eq!(blocks.id_by_name("brick_block"), None);
+        assert!(blocks.get(BLOCK_STONE).defined);
+        assert!(!blocks.get(BLOCK_AIR).defined);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn json_override_still_loads_on_native() {
         let blocks = BlockRegistry::load_from_file(workspace_asset(BLOCKS_JSON_PATH));
         let items = ItemRegistry::load_from_file(workspace_asset(ITEMS_JSON_PATH));
-        (blocks, items)
+        assert!(blocks.get(BLOCK_STONE).defined);
+        assert!(items.id_by_name("iron_pickaxe").is_some());
     }
 
     fn item_kind(items: &ItemRegistry, name: &str) -> Option<ItemKind> {

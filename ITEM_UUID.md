@@ -133,9 +133,3 @@ assetgen (offline/dev codegen -> emits generated_rom.rs, generated_assets.rs, & 
 ---
 
 ## 6. Incremental Migration Roadmap (Strictly One Seam Per Pass)
-
-1. Stabilize Current Gameplay Loop First: Finish wiring raw_porkchop drops + shared MobBody fall damage so the Survival food/combat loop is 100% playable.
-2. Introduce Block (4B), Item (4B) & SlotStack (8B) Enums + Typed Cold Pools (crates/world): Add compile-time size_of assertions and unit tests in crates/world first before touching assetgen or render.
-3. Emit Checked-In .rodata ROM Files from assetgen: Generate crates/world/src/generated_rom.rs and crates/render/src/generated_assets.rs (+ include_bytes! texture atlases), removing runtime std::fs JSON parsing from world, server, and client.
-4. Bundle Entities into Chunks & Extract crates/world-save: Move DropEntity / MobEntity buckets into Chunk and implement WorldStorage (fs-save first, web-save next).
-5. Extract crates/render & crates/client-ui: Split pure wgpu rendering from egui menus/HUD to unlock fast incremental builds and 1-click WebAssembly deployment.

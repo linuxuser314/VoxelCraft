@@ -5,6 +5,7 @@ mod canvas;
 mod items_food_tools;
 mod items_materials;
 mod migrate;
+mod rom_gen;
 
 use canvas::{Canvas, Rgb, SIZE};
 use serde::Deserialize;
@@ -20,6 +21,8 @@ struct CliOptions {
     migrate_only: bool,
     blocks_only: bool,
     items_only: bool,
+    emit_rom: bool,
+    emit_atlas: bool,
     show_help: bool,
 }
 
@@ -82,6 +85,8 @@ fn parse_args() -> Result<CliOptions, String> {
             "--migrate-only" => opts.migrate_only = true,
             "--blocks-only" => opts.blocks_only = true,
             "--items-only" => opts.items_only = true,
+            "--emit-rom" => opts.emit_rom = true,
+            "--emit-atlas" => opts.emit_atlas = true,
             "--help" | "-h" => opts.show_help = true,
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -297,9 +302,35 @@ fn run() -> Result<(), String> {
         }
     }
 
+    // WHY: Anchor at the end of `main` so the existing PNG generation loop stays untouched;
+    // without `--force`, PNG emission skips existing tiles and keeps `--emit-rom`/`--emit-atlas` idempotent.
+    let selective_codegen = opts.emit_rom || opts.emit_atlas;
+    let default_run = !selective_codegen && !opts.blocks_only && !opts.items_only;
+    let run_emit_rom = default_run || opts.emit_rom;
+    let run_emit_atlas = default_run || opts.emit_atlas;
+
+    let (mut rom_written, mut atlas_written, mut assets_rs_written) = (false, false, false);
+    if run_emit_rom || run_emit_atlas {
+        let model = rom_gen::RomModel::load(&assets_dir)?;
+        if run_emit_rom {
+            rom_written = rom_gen::emit_rom(&root, &model)?;
+        }
+        if run_emit_atlas {
+            let (aw, rw) = rom_gen::emit_atlas(&root, &model, &blocks_dir, &items_dir)?;
+            atlas_written = aw;
+            assets_rs_written = rw;
+        }
+    }
+
     println!(
-        "assetgen: moved={}, created={}, overwritten={}, skipped={}",
-        stats.moved, stats.created, stats.overwritten, stats.skipped
+        "assetgen: moved={}, created={}, overwritten={}, skipped={}, rom_updated={}, atlas_updated={}, assets_rs_updated={}",
+        stats.moved,
+        stats.created,
+        stats.overwritten,
+        stats.skipped,
+        rom_written,
+        atlas_written,
+        assets_rs_written
     );
     Ok(())
 }

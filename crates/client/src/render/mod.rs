@@ -1,5 +1,6 @@
 pub mod camera;
 pub mod drops;
+pub mod generated_assets;
 pub mod mesh;
 pub mod mobs;
 mod pipelines;
