@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OUT_FILE="dump.txt"
-WARN_LINE_LIMIT=2500
+CHUNK_LINE_LIMIT=6000
+CHUNK_NAMES=("dumpOne.txt" "dumpTwo.txt" "dumpThree.txt" "dumpFour.txt" "dumpFive.txt" "dumpSix.txt")
 
 file_count=0
 total_lines=0
 errors=0
 
+cleanup_old_dumps() {
+    rm -f dump.txt dumpOne.txt dumpTwo.txt dumpThree.txt dumpFour.txt dumpFive.txt dumpSix.txt
+}
+
 write_header() {
-    cat <<'EOF' > "$OUT_FILE"
-==> APPLY_FORMAT_REMINDER <==
+    local target_file="$1"
+    local part_label="$2"
+    cat <<EOF > "$target_file"
+==> APPLY_FORMAT_REMINDER ($part_label) <==
 Wrap your ENTIRE response payload inside ONE single outer 4-backtick code block
-(````text ... ````) and NEVER use triple backticks (```) inside doc comments or code.
+(\`\`\`\`text ... \`\`\`\`) and NEVER use triple backticks (\`\`\`) inside doc comments or code.
 
 1. NEVER guess at a file, struct field, enum variant, or import you haven't seen.
    If missing, stop and emit:
@@ -34,8 +40,8 @@ Wrap your ENTIRE response payload inside ONE single outer 4-backtick code block
    === END_FILE ===
    Optional directives: === MKDIR: dir ===, === DELETE: path ===.
    Do not emit throwaway helper scripts unless requested. End every block with a trailing newline.
-4. Add `// WHY:` (non-obvious guards), `// KEEP:` (intentionally preserved hooks),
-   and `// WIP:` (temporary stubs) comments so future pruning doesn't break intent.
+4. Add \`// WHY:\` (non-obvious guards), \`// KEEP:\` (intentionally preserved hooks),
+   and \`// WIP:\` (temporary stubs) comments so future pruning doesn't break intent.
 5. At the very end of every response containing patches/files, emit a conventional
    commit block (1-line summary <= 72 chars + 2-4 concise bullet points):
    === COMMIT ===
@@ -47,9 +53,9 @@ Wrap your ENTIRE response payload inside ONE single outer 4-backtick code block
 
 EOF
 
-    echo "=== PROJECT_TREE ===" >> "$OUT_FILE"
-    gather_all_files >> "$OUT_FILE"
-    printf "\n" >> "$OUT_FILE"
+    echo "=== PROJECT_TREE ===" >> "$target_file"
+    gather_all_files >> "$target_file"
+    printf "\n" >> "$target_file"
 }
 
 gather_all_files() {
@@ -91,27 +97,6 @@ cmd_lines() {
     echo "=== Summary ==="
     echo "  Files:       $count"
     echo "  Total lines: $sum"
-}
-
-add_file() {
-    local path="$1"
-    if [[ ! -f "$path" ]]; then
-        printf "  [WARN]  Missing or not a file: %s\n" "$path" >&2
-        errors=$((errors + 1))
-        return
-    fi
-
-    local lines
-    lines=$(wc -l < "$path" | tr -d ' ')
-    {
-        printf '==> %s <==\n' "$path"
-        cat "$path"
-        printf '\n'
-    } >> "$OUT_FILE"
-
-    printf "  [COPIED] %s (%d lines)\n" "$path" "$lines"
-    file_count=$((file_count + 1))
-    total_lines=$((total_lines + lines))
 }
 
 parse_need_from_clip() {
@@ -180,7 +165,6 @@ if [[ "$cmd" == "lines" ]]; then
     exit 0
 fi
 
-# Collect target files BEFORE truncating dump.txt
 targets=()
 if [[ -z "$cmd" || "$cmd" == "--clip" ]]; then
     parsed=$(parse_need_from_clip)
@@ -197,19 +181,54 @@ else
     done
 fi
 
-: > "$OUT_FILE"
-write_header
+cleanup_old_dumps
 
-echo "=== Dumping project to $OUT_FILE ==="
-for file in "${targets[@]}"; do
-    add_file "$file"
+chunk_idx=0
+current_out="${CHUNK_NAMES[$chunk_idx]}"
+current_chunk_lines=0
+created_chunks=("$current_out")
+
+write_header "$current_out" "Part $((chunk_idx + 1))"
+
+echo "=== Dumping project ==="
+for path in "${targets[@]}"; do
+    if [[ ! -f "$path" ]]; then
+        printf "  [WARN]  Missing or not a file: %s\n" "$path" >&2
+        errors=$((errors + 1))
+        continue
+    fi
+
+    lines=$(wc -l < "$path" | tr -d ' ')
+
+    # Roll over to next dump file at file boundary if adding this file exceeds CHUNK_LINE_LIMIT
+    if [[ "$current_chunk_lines" -gt 0 && $((current_chunk_lines + lines)) -gt "$CHUNK_LINE_LIMIT" ]]; then
+        chunk_idx=$((chunk_idx + 1))
+        if [[ "$chunk_idx" -lt "${#CHUNK_NAMES[@]}" ]]; then
+            current_out="${CHUNK_NAMES[$chunk_idx]}"
+        else
+            current_out="dumpPart$((chunk_idx + 1)).txt"
+        fi
+        created_chunks+=("$current_out")
+        current_chunk_lines=0
+        write_header "$current_out" "Part $((chunk_idx + 1))"
+    fi
+
+    {
+        printf '==> %s <==\n' "$path"
+        cat "$path"
+        printf '\n'
+    } >> "$current_out"
+
+    printf "  [COPIED] %-46s (%4d lines -> %s)\n" "$path" "$lines" "$current_out"
+    file_count=$((file_count + 1))
+    total_lines=$((total_lines + lines))
+    current_chunk_lines=$((current_chunk_lines + lines))
 done
 
-if command -v pbcopy >/dev/null 2>&1; then
-    pbcopy < "$OUT_FILE"
-    copied_clip="yes (copied to clipboard)"
-else
-    copied_clip="no"
+copied_clip="no (multiple dump files created — attach all of them)"
+if [[ "${#created_chunks[@]}" -eq 1 ]] && command -v pbcopy >/dev/null 2>&1; then
+    pbcopy < "${created_chunks[0]}"
+    copied_clip="yes (copied ${created_chunks[0]} to clipboard)"
 fi
 
 echo "=== Summary ==="
@@ -217,8 +236,4 @@ echo "  Files copied: $file_count"
 echo "  Total lines:  $total_lines"
 echo "  Warnings:     $errors"
 echo "  Clipboard:    $copied_clip"
-echo "  Output:       $OUT_FILE"
-
-if [[ "$cmd" != "all" && "$total_lines" -gt "$WARN_LINE_LIMIT" ]]; then
-    echo "  [WARN] Dump exceeds ${WARN_LINE_LIMIT} lines — verify only needed files were requested." >&2
-fi
+echo "  Output files: ${created_chunks[*]}"
