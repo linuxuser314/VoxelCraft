@@ -15,7 +15,8 @@ use world::{
     CraftingGrid, CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind,
     DropPool, DropTable, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, ItemKind, ItemRegistry,
     PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry, SMELTING_JSON_PATH, SlotDelta,
-    SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, is_block_solid,
+    SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, can_harvest_block,
+    compute_break_ticks, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -23,6 +24,17 @@ const UNLOAD_HYSTERESIS: i32 = 2;
 const SERVER_TICK_DT: f32 = 0.05; // 20 TPS fixed simulation timestep
 const SERVER_TICK_DURATION: Duration = Duration::from_millis(50);
 const MAX_CATCHUP_TICKS: usize = 4;
+// WHY: Match client reach with a small tolerance for network/tick drift.
+const MAX_MINING_REACH: f32 = 6.0;
+// WHY: Allow slight tick slack between client prediction and server 20 TPS clock.
+const MINING_TICK_TOLERANCE: u64 = 2;
+
+#[derive(Clone, Copy, Debug)]
+struct ActiveMining {
+    target_pos: [i32; 3],
+    start_tick: u64,
+    hotbar_slot: u8,
+}
 
 pub struct ServerHandle {
     pub tx: Sender<ClientToServer>,
@@ -75,6 +87,8 @@ struct ServerState {
     player_forward: Vec3,
     player_game_mode: GameMode,
     render_distance: i32,
+    tick_count: u64,
+    active_mining: Option<ActiveMining>,
     rng_state: u64,
 }
 
@@ -232,7 +246,18 @@ impl ServerState {
                 true
             }
             ClientToServer::SelectHotbarSlot { slot } => {
-                self.inventory.select_hotbar(slot);
+                if self.inventory.select_hotbar(slot) {
+                    // WHY: Switching the active hotbar tool resets any in-progress mining timer.
+                    self.active_mining = None;
+                }
+                true
+            }
+            ClientToServer::StartMining { pos } => {
+                self.handle_start_mining(pos);
+                true
+            }
+            ClientToServer::CancelMining => {
+                self.active_mining = None;
                 true
             }
             ClientToServer::BreakBlock { pos } => {
@@ -323,9 +348,50 @@ impl ServerState {
         let _ = tx.send(ServerToClient::GameModeChanged(game_mode));
     }
 
+    fn is_within_reach(&self, pos: [i32; 3]) -> bool {
+        let Some(player_pos) = self.player_pos else {
+            return true;
+        };
+        let center = Vec3::new(pos[0] as f32 + 0.5, pos[1] as f32 + 0.5, pos[2] as f32 + 0.5);
+        player_pos.distance_squared(center) <= MAX_MINING_REACH * MAX_MINING_REACH
+    }
+
+    fn handle_start_mining(&mut self, pos: [i32; 3]) {
+        if self.player_game_mode != GameMode::Survival {
+            self.active_mining = None;
+            return;
+        }
+        if !self.is_within_reach(pos) {
+            self.active_mining = None;
+            return;
+        }
+        let VoxelSample::Loaded(existing) = self.world.sample_block(pos[0], pos[1], pos[2]) else {
+            self.active_mining = None;
+            return;
+        };
+        if existing == BLOCK_AIR || self.registry.get(existing).is_unbreakable() {
+            self.active_mining = None;
+            return;
+        }
+        let hotbar_slot = self.inventory.selected_hotbar();
+        if self.active_mining.is_some_and(|m| {
+            m.target_pos == pos && m.hotbar_slot == hotbar_slot
+        }) {
+            return;
+        }
+        self.active_mining = Some(ActiveMining {
+            target_pos: pos,
+            start_tick: self.tick_count,
+            hotbar_slot,
+        });
+    }
+
     fn handle_break_block(&mut self, pos: [i32; 3], tx: &Sender<ServerToClient>) {
         let game_mode = self.player_game_mode;
         if game_mode == GameMode::Spectator {
+            return;
+        }
+        if !self.is_within_reach(pos) {
             return;
         }
         let [wx, wy, wz] = pos;
@@ -335,11 +401,41 @@ impl ServerState {
         if existing == BLOCK_AIR {
             return;
         }
+        let block_def = *self.registry.get(existing);
         if game_mode != GameMode::Creative
-            && (existing == BLOCK_BEDROCK || self.registry.get(existing).is_unbreakable())
+            && (existing == BLOCK_BEDROCK || block_def.is_unbreakable())
         {
             return;
         }
+
+        let held_stack = self.inventory.selected_stack();
+        let held_kind = held_stack.map(|s| s.kind);
+        let required_ticks = if game_mode == GameMode::Survival {
+            let Some(req) = compute_break_ticks(&block_def, held_kind, &self.items) else {
+                return;
+            };
+            if req > 0 {
+                let hotbar_slot = self.inventory.selected_hotbar();
+                let Some(active) = self.active_mining else {
+                    return;
+                };
+                if active.target_pos != pos || active.hotbar_slot != hotbar_slot {
+                    return;
+                }
+                let elapsed = self.tick_count.saturating_sub(active.start_tick);
+                if elapsed.saturating_add(MINING_TICK_TOLERANCE) < req as u64 {
+                    return;
+                }
+            }
+            req
+        } else {
+            0
+        };
+
+        if self.active_mining.is_some_and(|m| m.target_pos == pos) {
+            self.active_mining = None;
+        }
+
         if self.world.set_block(wx, wy, wz, BLOCK_AIR) {
             let _ = tx.send(ServerToClient::BlockChanged {
                 pos,
@@ -373,16 +469,37 @@ impl ServerState {
                 }
             }
 
-            // Spawn block drops & ore XP only in Survival (Creative breaks silently).
+            // Spawn block drops, ore XP, and apply tool wear only in Survival (Creative breaks silently).
             if game_mode == GameMode::Survival {
-                let drop = self.drop_table.get(existing);
-                if let Some(kind) = drop.kind
-                    && drop.count > 0
-                {
-                    self.spawn_drop_pop(kind, center, drop.count, tx);
+                if can_harvest_block(&block_def, held_kind, &self.items) {
+                    let drop = self.drop_table.get(existing);
+                    if let Some(kind) = drop.kind
+                        && drop.count > 0
+                    {
+                        self.spawn_drop_pop(kind, center, drop.count, tx);
+                    }
+                    if drop.xp > 0 {
+                        self.spawn_drop_pop(DropKind::Xp, center, drop.xp, tx);
+                    }
                 }
-                if drop.xp > 0 {
-                    self.spawn_drop_pop(DropKind::Xp, center, drop.xp, tx);
+
+                // Decrement durability on non-instant blocks broken with a durable tool.
+                if required_ticks > 0
+                    && let Some(stack) = held_stack
+                    && stack.kind.max_durability(&self.items) > 0
+                {
+                    let wear = match (
+                        block_def.preferred_tool,
+                        stack.kind.item_id().and_then(|id| self.items.get(id)),
+                    ) {
+                        (Some(pref), Some(item_def)) if item_def.tool_type != Some(pref) => 2,
+                        _ => 1,
+                    };
+                    let next = stack.apply_wear(wear, &self.items);
+                    let slot_idx = self.inventory.selected_hotbar() as usize;
+                    if let Some(delta) = self.inventory.set_slot(slot_idx, next) {
+                        self.send_inventory_delta(vec![delta], None, tx);
+                    }
                 }
             }
         }
@@ -486,6 +603,8 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         // Start in Creative to match spawn hover at y=165; client can cycle via SetGameMode.
         player_game_mode: GameMode::Creative,
         render_distance: 16,
+        tick_count: 0,
+        active_mining: None,
         rng_state: (seed as u64) ^ 0xA076_1D64_78BD_642F,
     };
 
@@ -537,6 +656,7 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         let now = Instant::now();
         let mut catchup = 0;
         while now >= next_tick && catchup < MAX_CATCHUP_TICKS {
+            state.tick_count = state.tick_count.wrapping_add(1);
             state.tick_drops(SERVER_TICK_DT, &tx);
             state.tick_containers(&tx);
             next_tick += SERVER_TICK_DURATION;

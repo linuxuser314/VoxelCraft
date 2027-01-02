@@ -355,6 +355,8 @@ impl ApplicationHandler for App {
                 self.sync_ui_state();
 
                 let game_mode = self.ui.game_mode();
+                let active_hotbar_slot = self.ui.hotbar_slot();
+                let active_stack = self.ui.inventory().selected_stack();
                 let active_block_id = self.ui.active_block_id();
 
                 if let Some(renderer) = self.renderer.as_mut() {
@@ -368,13 +370,22 @@ impl ApplicationHandler for App {
                         renderer.camera.forward(),
                         renderer.world(),
                         renderer.registry(),
+                        renderer.items(),
                         game_mode,
+                        active_hotbar_slot,
+                        active_stack,
                         active_block_id,
                         self.player.is_sneaking(),
                     );
 
                     for action in actions {
                         match action {
+                            InteractionAction::StartMining { pos } => {
+                                let _ = self.server.tx.send(ClientToServer::StartMining { pos });
+                            }
+                            InteractionAction::CancelMining => {
+                                let _ = self.server.tx.send(ClientToServer::CancelMining);
+                            }
                             InteractionAction::BreakBlock { pos } => {
                                 let _ = self.server.tx.send(ClientToServer::BreakBlock { pos });
                             }

@@ -257,6 +257,10 @@ impl UiOverlay {
         self.state.inventory.selected_hotbar()
     }
 
+    pub fn inventory(&self) -> &PlayerInventory {
+        &self.state.inventory
+    }
+
     pub fn active_block_id(&self) -> u8 {
         self.state.inventory.selected_block_id()
     }

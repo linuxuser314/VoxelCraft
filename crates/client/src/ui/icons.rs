@@ -20,6 +20,8 @@ pub struct CatalogEntry {
 #[derive(Default)]
 pub struct UiIcons {
     pub catalog: Vec<CatalogEntry>,
+    // KEEP: Cached per-item max durability so HUD/container slots can render wear bars without passing &ItemRegistry.
+    item_max_durability: FxHashMap<u16, u16>,
     block_textures: FxHashMap<u8, TextureHandle>,
     item_textures: FxHashMap<u16, TextureHandle>,
     block_names: FxHashMap<u8, String>,
@@ -29,6 +31,7 @@ pub struct UiIcons {
 impl UiIcons {
     pub fn load(ctx: &egui::Context, blocks: &BlockRegistry, items: &ItemRegistry) -> Self {
         let mut catalog = Vec::with_capacity(blocks.definitions.len() + items.definitions.len());
+        let mut item_max_durability = FxHashMap::default();
         let mut block_textures = FxHashMap::default();
         let mut item_textures = FxHashMap::default();
         let mut block_names = FxHashMap::default();
@@ -63,6 +66,9 @@ impl UiIcons {
         for def in &items.definitions {
             let display_name = format_display_name(&def.name);
             item_names.insert(def.id, display_name.clone());
+            if def.max_durability > 0 {
+                item_max_durability.insert(def.id, def.max_durability);
+            }
             catalog.push(CatalogEntry {
                 kind: ItemKind::Item(def.id),
                 raw_name: def.name.clone(),
@@ -82,11 +88,24 @@ impl UiIcons {
 
         Self {
             catalog,
+            item_max_durability,
             block_textures,
             item_textures,
             block_names,
             item_names,
         }
+    }
+
+    /// Returns remaining durability fraction in `[0.0, 1.0]` for durable items, or `None` if non-durable.
+    #[inline]
+    pub fn durability_fraction(&self, stack: world::SlotStack) -> Option<f32> {
+        let item_id = stack.kind.item_id()?;
+        let &max_dur = self.item_max_durability.get(&item_id)?;
+        if max_dur == 0 {
+            return None;
+        }
+        let remaining = max_dur.saturating_sub(stack.damage);
+        Some((remaining as f32 / max_dur as f32).clamp(0.0, 1.0))
     }
 
     pub fn display_name(&self, kind: ItemKind) -> &str {

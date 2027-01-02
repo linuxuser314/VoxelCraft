@@ -1,7 +1,8 @@
 use glam::Vec3;
 use winit::event::MouseButton;
 use world::{
-    BLOCK_AIR, BlockInteraction, BlockRegistry, GameMode, VoxelSample, World, is_block_fluid,
+    BLOCK_AIR, BlockInteraction, BlockRegistry, GameMode, ItemRegistry, SlotStack, VoxelSample,
+    World, compute_break_ticks, is_block_fluid,
 };
 
 pub const REACH_DISTANCE: f32 = 5.0;
@@ -23,6 +24,8 @@ pub struct RaycastHit {
 /// High-level actions emitted by `BlockInteractor` for `App` to dispatch to `server` / `ui`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InteractionAction {
+    StartMining { pos: [i32; 3] },
+    CancelMining,
     BreakBlock { pos: [i32; 3] },
     PlaceBlock { pos: [i32; 3] },
     InteractBlock { pos: [i32; 3] },
@@ -127,8 +130,10 @@ pub struct BlockInteractor {
     right_just_pressed: bool,
     middle_just_pressed: bool,
     mining_pos: Option<[i32; 3]>,
+    mining_hotbar_slot: Option<u8>,
     mining_elapsed: f32,
     mining_progress: f32,
+    pending_cancel_mining: bool,
     break_cooldown: f32,
     place_cooldown: f32,
     current_target: Option<RaycastHit>,
@@ -143,8 +148,10 @@ impl BlockInteractor {
             right_just_pressed: false,
             middle_just_pressed: false,
             mining_pos: None,
+            mining_hotbar_slot: None,
             mining_elapsed: 0.0,
             mining_progress: 0.0,
+            pending_cancel_mining: false,
             break_cooldown: 0.0,
             place_cooldown: 0.0,
             current_target: None,
@@ -197,7 +204,10 @@ impl BlockInteractor {
     }
 
     fn reset_mining(&mut self) {
-        self.mining_pos = None;
+        if self.mining_pos.take().is_some() {
+            self.pending_cancel_mining = true;
+        }
+        self.mining_hotbar_slot = None;
         self.mining_elapsed = 0.0;
         self.mining_progress = 0.0;
     }
@@ -210,7 +220,10 @@ impl BlockInteractor {
         forward: Vec3,
         world: &World,
         registry: &BlockRegistry,
+        items: &ItemRegistry,
         game_mode: GameMode,
+        active_hotbar_slot: u8,
+        active_stack: Option<SlotStack>,
         active_block_id: u8,
         sneaking: bool,
     ) -> Vec<InteractionAction> {
@@ -220,15 +233,23 @@ impl BlockInteractor {
         let left_pressed = std::mem::take(&mut self.left_just_pressed);
         let right_pressed = std::mem::take(&mut self.right_just_pressed);
         let middle_pressed = std::mem::take(&mut self.middle_just_pressed);
+        let mut actions = Vec::new();
+
+        if std::mem::take(&mut self.pending_cancel_mining) {
+            actions.push(InteractionAction::CancelMining);
+        }
 
         if game_mode == GameMode::Spectator {
             self.current_target = None;
-            self.reset_mining();
-            return Vec::new();
+            if self.mining_pos.is_some() {
+                self.reset_mining();
+                self.pending_cancel_mining = false;
+                actions.push(InteractionAction::CancelMining);
+            }
+            return actions;
         }
 
         self.current_target = raycast_voxel(world, eye_pos, forward, REACH_DISTANCE);
-        let mut actions = Vec::new();
 
         // 1. Middle-click pick into active hotbar slot
         if middle_pressed && let Some(hit) = self.current_target {
@@ -242,44 +263,71 @@ impl BlockInteractor {
         if want_break {
             if let Some(hit) = self.current_target {
                 if game_mode == GameMode::Creative {
-                    self.reset_mining();
+                    if self.mining_pos.is_some() {
+                        self.reset_mining();
+                        self.pending_cancel_mining = false;
+                        actions.push(InteractionAction::CancelMining);
+                    }
                     if left_pressed || self.break_cooldown <= 0.0 {
                         actions.push(InteractionAction::BreakBlock { pos: hit.pos });
                         self.break_cooldown = CREATIVE_BREAK_COOLDOWN;
                     }
                 } else {
-                    match registry.get(hit.block_id).mine_duration_secs() {
-                        None => self.reset_mining(),
-                        Some(dur) if dur <= 0.0 => {
-                            self.reset_mining();
+                    let held_kind = active_stack.map(|s| s.kind);
+                    match compute_break_ticks(registry.get(hit.block_id), held_kind, items) {
+                        None => {
+                            if self.mining_pos.is_some() {
+                                self.reset_mining();
+                                self.pending_cancel_mining = false;
+                                actions.push(InteractionAction::CancelMining);
+                            }
+                        }
+                        Some(0) => {
+                            if self.mining_pos.is_some() {
+                                self.reset_mining();
+                                self.pending_cancel_mining = false;
+                                actions.push(InteractionAction::CancelMining);
+                            }
                             if left_pressed || self.break_cooldown <= 0.0 {
                                 actions.push(InteractionAction::BreakBlock { pos: hit.pos });
                                 self.break_cooldown = CREATIVE_BREAK_COOLDOWN;
                             }
                         }
-                        Some(dur) => {
-                            if self.mining_pos != Some(hit.pos) {
+                        Some(req_ticks) => {
+                            let dur = req_ticks as f32 * 0.05;
+                            let target_changed = self.mining_pos != Some(hit.pos)
+                                || self.mining_hotbar_slot != Some(active_hotbar_slot);
+                            if target_changed {
                                 self.mining_pos = Some(hit.pos);
+                                self.mining_hotbar_slot = Some(active_hotbar_slot);
                                 self.mining_elapsed = 0.0;
                                 self.mining_progress = 0.0;
+                                actions.push(InteractionAction::StartMining { pos: hit.pos });
                             }
                             if self.break_cooldown <= 0.0 {
                                 self.mining_elapsed += dt;
                                 self.mining_progress = (self.mining_elapsed / dur).clamp(0.0, 1.0);
                                 if self.mining_elapsed >= dur {
                                     actions.push(InteractionAction::BreakBlock { pos: hit.pos });
-                                    self.reset_mining();
+                                    self.mining_pos = None;
+                                    self.mining_hotbar_slot = None;
+                                    self.mining_elapsed = 0.0;
+                                    self.mining_progress = 0.0;
                                     self.break_cooldown = SURVIVAL_POST_BREAK_COOLDOWN;
                                 }
                             }
                         }
                     }
                 }
-            } else {
+            } else if self.mining_pos.is_some() {
                 self.reset_mining();
+                self.pending_cancel_mining = false;
+                actions.push(InteractionAction::CancelMining);
             }
-        } else {
+        } else if self.mining_pos.is_some() {
             self.reset_mining();
+            self.pending_cancel_mining = false;
+            actions.push(InteractionAction::CancelMining);
         }
 
         // 3. Right-click: interact with interactable blocks (unless sneaking), else place block.

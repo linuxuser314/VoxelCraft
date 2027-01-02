@@ -298,7 +298,7 @@ fn draw_hotbar(painter: &egui::Painter, bar: Rect, state: &UiState) {
     }
 }
 
-/// Renders a stack icon + bottom-right count badge (when count > 1) inside a slot rect.
+/// Renders a stack icon + bottom-right count badge (when count > 1) and optional durability bar inside a slot rect.
 pub(super) fn draw_slot_stack(
     painter: &egui::Painter,
     slot_rect: Rect,
@@ -307,6 +307,11 @@ pub(super) fn draw_slot_stack(
     alpha: u8,
 ) {
     icons.paint_kind(painter, slot_rect.shrink(6.0), stack.kind, alpha);
+    if stack.is_damaged()
+        && let Some(frac) = icons.durability_fraction(stack)
+    {
+        draw_durability_bar(painter, slot_rect, frac, alpha);
+    }
     if stack.count > 1 {
         draw_shadowed_text(
             painter,
@@ -317,6 +322,46 @@ pub(super) fn draw_slot_stack(
             Color32::from_rgba_unmultiplied(252, 252, 255, alpha.max(220)),
         );
     }
+}
+
+/// Paints a thin green -> yellow -> red durability bar along the bottom edge of a damaged tool/armor slot.
+pub(super) fn draw_durability_bar(
+    painter: &egui::Painter,
+    slot_rect: Rect,
+    fraction: f32,
+    alpha: u8,
+) {
+    let f = fraction.clamp(0.0, 1.0);
+    let pad_x = 4.0;
+    let bar_w = (slot_rect.width() - pad_x * 2.0).max(4.0);
+    let bar_h = 3.0;
+    let bar_rect = Rect::from_min_size(
+        Pos2::new(slot_rect.left() + pad_x, slot_rect.bottom() - bar_h - 3.0),
+        Vec2::new(bar_w, bar_h),
+    );
+    painter.rect_filled(
+        bar_rect.expand(1.0),
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(12, 12, 14, alpha),
+    );
+    painter.rect_filled(
+        bar_rect,
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(32, 32, 36, alpha),
+    );
+    let (r, g, b) = if f >= 0.5 {
+        let t = (1.0 - f) * 2.0;
+        ((t * 245.0) as u8, 225, 38)
+    } else {
+        let t = f * 2.0;
+        (240, (t * 215.0) as u8, 34)
+    };
+    let fill_w = (bar_w * f).max(1.0);
+    painter.rect_filled(
+        Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_h)),
+        CornerRadius::ZERO,
+        Color32::from_rgba_unmultiplied(r, g, b, alpha.max(220)),
+    );
 }
 
 /// Paints a compact beveled 2D color swatch for a block ID inside a hotbar/inventory slot.

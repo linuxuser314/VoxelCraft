@@ -21,6 +21,10 @@ pub enum ClientToServer {
     SelectHotbarSlot {
         slot: u8,
     },
+    StartMining {
+        pos: [i32; 3],
+    },
+    CancelMining,
     BreakBlock {
         pos: [i32; 3],
     },
