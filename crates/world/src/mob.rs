@@ -626,6 +626,25 @@ impl MobPool {
         entity.snapshot()
     }
 
+    /// Applies damage and knockback to a mob by ID. Returns `None` if the mob does not exist.
+    pub fn damage_mob(&mut self, id: u64, amount: u8, knockback: Vec3) -> Option<HitMobOutcome> {
+        let idx = self.entities.iter().position(|e| e.id == id)?;
+        let e = &mut self.entities[idx];
+        e.health = e.health.saturating_sub(amount);
+        e.body.vel += knockback;
+        e.body.on_ground = false;
+        if e.health == 0 {
+            let dead = self.entities.swap_remove(idx);
+            Some(HitMobOutcome::Killed {
+                id: dead.id,
+                kind: dead.body.kind,
+                pos: dead.body.pos,
+            })
+        } else {
+            Some(HitMobOutcome::Damaged(e.update()))
+        }
+    }
+
     /// Removes all mobs located inside the unloaded chunk column `(pos.x, pos.z)` and vertical slice `pos.y`.
     pub fn unload_chunk(&mut self, pos: crate::ChunkPos) -> Vec<u64> {
         let mut removed = Vec::new();
@@ -722,6 +741,13 @@ impl MobPool {
         }
         updates
     }
+}
+
+/// Outcome of applying damage to a mob in `MobPool`.
+#[derive(Clone, Copy, Debug)]
+pub enum HitMobOutcome {
+    Damaged(MobUpdate),
+    Killed { id: u64, kind: MobKind, pos: Vec3 },
 }
 
 #[inline]

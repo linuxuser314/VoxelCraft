@@ -24,6 +24,9 @@ pub enum ClientToServer {
     TakeDamage {
         amount: u8,
     },
+    AttackMob {
+        id: u64,
+    },
     StartMining {
         pos: [i32; 3],
     },

@@ -109,6 +109,8 @@ struct MobInterp {
     target_yaw: f32,
     walking: bool,
     walk_phase: f32,
+    health: u8,
+    hurt_flash: f32,
 }
 
 /// Client-side mirror of server mobs with smooth interpolation and leg walk animation.
@@ -141,6 +143,8 @@ impl ClientMobMirror {
                 target_yaw: snap.yaw,
                 walking: snap.walking,
                 walk_phase: 0.0,
+                health: snap.health,
+                hurt_flash: 0.0,
             },
         );
     }
@@ -149,6 +153,10 @@ impl ClientMobMirror {
         for &upd in updates {
             let target = Vec3::from_array(upd.pos);
             if let Some(m) = self.mobs.get_mut(&upd.id) {
+                if upd.health < m.health {
+                    m.hurt_flash = 0.25;
+                }
+                m.health = upd.health;
                 m.target_pos = target;
                 m.target_yaw = upd.yaw;
                 m.walking = upd.walking;
@@ -160,6 +168,24 @@ impl ClientMobMirror {
         for &id in ids {
             self.mobs.remove(&id);
         }
+    }
+
+    pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<(u64, f32)> {
+        let dir = dir.normalize_or_zero();
+        if dir.length_squared() < 1e-6 || max_dist <= 0.0 {
+            return None;
+        }
+        let mut best: Option<(u64, f32)> = None;
+        for (&id, m) in &self.mobs {
+            let specs = m.kind.specs();
+            let aabb = world::Aabb::from_feet(m.render_pos, specs.half_width, specs.height);
+            if let Some(t) = ray_aabb_distance(origin, dir, aabb.min, aabb.max, max_dist)
+                && best.is_none_or(|(_, bt)| t < bt)
+            {
+                best = Some((id, t));
+            }
+        }
+        best
     }
 
     pub fn advance(&mut self, dt: f32) {
@@ -179,8 +205,40 @@ impl ClientMobMirror {
             } else {
                 m.walk_phase *= 1.0 - (10.0 * dt).min(1.0);
             }
+            if m.hurt_flash > 0.0 {
+                m.hurt_flash = (m.hurt_flash - dt).max(0.0);
+            }
         }
     }
+}
+
+fn ray_aabb_distance(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3, max_dist: f32) -> Option<f32> {
+    let mut tmin = 0.0_f32;
+    let mut tmax = max_dist;
+    for axis in 0..3 {
+        let o = origin[axis];
+        let d = dir[axis];
+        let lo = min[axis];
+        let hi = max[axis];
+        if d.abs() < 1e-6 {
+            if o < lo || o > hi {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t1 = (lo - o) * inv;
+            let mut t2 = (hi - o) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some(tmin)
 }
 
 /// Instanced blocky mob renderer (7 unit-cube parts per pig in a single draw call).
@@ -331,9 +389,10 @@ impl MobRenderer {
                 0.0
             };
 
-            let pink = [0.94, 0.64, 0.64];
-            let snout_pink = [0.89, 0.50, 0.52];
-            let leg_pink = [0.88, 0.57, 0.57];
+            let hurt = m.hurt_flash > 0.0;
+            let pink = if hurt { [0.95, 0.25, 0.25] } else { [0.94, 0.64, 0.64] };
+            let snout_pink = if hurt { [0.90, 0.18, 0.18] } else { [0.89, 0.50, 0.52] };
+            let leg_pink = if hurt { [0.88, 0.20, 0.20] } else { [0.88, 0.57, 0.57] };
 
             let push_part = |list: &mut Vec<PartInstanceGpu>,
                              offset: [f32; 3],

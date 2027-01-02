@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockRegistry, ChunkPos, ContainerData,
     CraftingGrid, CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind,
-    DropPool, DropTable, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, ItemKind, ItemRegistry,
-    MobPool, PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry, SMELTING_JSON_PATH, SlotDelta,
+    DropPool, DropTable, GameMode, HitMobOutcome, ITEMS_JSON_PATH, InventoryPickupAdapter,
+    ItemKind, ItemRegistry, MobKind, MobPool, PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry,
+    SMELTING_JSON_PATH, SlotDelta,
     SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, can_harvest_block,
     compute_break_ticks, is_block_solid,
 };
@@ -317,6 +318,10 @@ impl ServerState {
                 self.handle_take_damage(amount, tx);
                 true
             }
+            ClientToServer::AttackMob { id } => {
+                self.handle_attack_mob(id, tx);
+                true
+            }
             ClientToServer::StartMining { pos } => {
                 self.handle_start_mining(pos);
                 true
@@ -429,6 +434,59 @@ impl ServerState {
         let _ = tx.send(ServerToClient::PlayerHealthChanged {
             health: self.player_health,
         });
+    }
+
+    fn handle_attack_mob(&mut self, id: u64, tx: &Sender<ServerToClient>) {
+        if self.player_game_mode == GameMode::Spectator {
+            return;
+        }
+        let Some(target) = self.mobs.entities().iter().find(|e| e.id == id) else {
+            return;
+        };
+        let target_center = target.body.pos + Vec3::new(0.0, target.body.height * 0.5, 0.0);
+        if let Some(player_pos) = self.player_pos
+            && player_pos.distance_squared(target_center)
+                > (MAX_MINING_REACH + 1.0) * (MAX_MINING_REACH + 1.0)
+        {
+            return;
+        }
+
+        // Compute simple melee damage from the held tool/sword.
+        let damage = match self
+            .inventory
+            .selected_stack()
+            .and_then(|s| s.kind.item_id())
+            .and_then(|item_id| self.items.get(item_id))
+        {
+            Some(def) => match def.tool_type {
+                Some(world::ToolKind::Sword) => 3 + def.harvest_tier.max(1),
+                Some(_) => 1 + def.harvest_tier,
+                None => 1,
+            },
+            None => 1,
+        };
+
+        let mut kb = self.player_pos.map_or(self.player_forward, |p| {
+            Vec3::new(target_center.x - p.x, 0.0, target_center.z - p.z)
+        });
+        kb.y = 0.0;
+        let kb_dir = kb.normalize_or_zero();
+        let knockback = kb_dir * 4.5 + Vec3::new(0.0, 4.2, 0.0);
+
+        match self.mobs.damage_mob(id, damage, knockback) {
+            Some(HitMobOutcome::Damaged(upd)) => {
+                let _ = tx.send(ServerToClient::MobsUpdated(vec![upd]));
+            }
+            Some(HitMobOutcome::Killed { id, kind, pos }) => {
+                let _ = tx.send(ServerToClient::MobsRemoved(vec![id]));
+                let center = pos + Vec3::new(0.0, 0.5, 0.0);
+                // WIP: Add raw porkchop drop once porkchop item is defined in assets/items.json.
+                if kind == MobKind::Pig {
+                    self.spawn_drop_pop(DropKind::Xp, center, 2, tx);
+                }
+            }
+            None => {}
+        }
     }
 
     fn is_within_reach(&self, pos: [i32; 3]) -> bool {

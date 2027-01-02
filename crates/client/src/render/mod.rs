@@ -426,6 +426,10 @@ impl Renderer {
         self.mob_mirror.advance(dt);
     }
 
+    pub fn raycast_mob(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<(u64, f32)> {
+        self.mob_mirror.raycast(origin, dir, max_dist)
+    }
+
     pub fn render_stats(&self) -> RenderStats {
         RenderStats {
             adapter_name: self.adapter_name.clone(),

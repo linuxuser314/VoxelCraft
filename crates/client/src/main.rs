@@ -501,8 +501,23 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => match target {
                 InputTarget::Game => {
-                    self.interactor
-                        .set_mouse_button(button, state == ElementState::Pressed);
+                    let pressed = state == ElementState::Pressed;
+                    if pressed && button == winit::event::MouseButton::Left
+                        && let Some(renderer) = self.renderer.as_ref()
+                        && let Some((mob_id, mob_dist)) = renderer.raycast_mob(
+                            renderer.camera.position,
+                            renderer.camera.forward(),
+                            interaction::REACH_DISTANCE,
+                        )
+                        && self
+                            .interactor
+                            .target()
+                            .is_none_or(|hit| mob_dist < hit.distance)
+                    {
+                        let _ = self.server.tx.send(ClientToServer::AttackMob { id: mob_id });
+                        return;
+                    }
+                    self.interactor.set_mouse_button(button, pressed);
                 }
                 InputTarget::Ui => {
                     self.interactor.clear_inputs();
