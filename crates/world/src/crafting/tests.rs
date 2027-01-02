@@ -21,6 +21,7 @@ fn test_recipes() -> RecipeRegistry {
             output: SlotStack {
                 kind: ItemKind::Block(BLOCK_OAK_PLANKS),
                 count: 4,
+                damage: 0,
             },
         },
         // Multi-ingredient shapeless with overlapping tag + exact item
@@ -33,6 +34,7 @@ fn test_recipes() -> RecipeRegistry {
             output: SlotStack {
                 kind: ItemKind::Block(BLOCK_GLASS),
                 count: 1,
+                damage: 0,
             },
         },
         // Shaped 2x2 using tag -> crafting_table
@@ -52,6 +54,7 @@ fn test_recipes() -> RecipeRegistry {
             output: SlotStack {
                 kind: ItemKind::Block(BLOCK_CRAFTING_TABLE),
                 count: 1,
+                damage: 0,
             },
         },
         // Asymmetric 2x2 shaped (mirrored)
@@ -71,6 +74,7 @@ fn test_recipes() -> RecipeRegistry {
             output: SlotStack {
                 kind: ItemKind::Block(BLOCK_SAND),
                 count: 2,
+                damage: 0,
             },
         },
         // 3x1 shaped (requires 3x3 table)
@@ -89,6 +93,7 @@ fn test_recipes() -> RecipeRegistry {
             output: SlotStack {
                 kind: ItemKind::Block(BLOCK_STONE),
                 count: 3,
+                damage: 0,
             },
         },
     ])
@@ -102,6 +107,7 @@ fn shapeless_matches_any_position_and_overlapping_tags() {
     slots[8] = Some(SlotStack {
         kind: ItemKind::Block(BLOCK_OAK_LOG),
         count: 2,
+        damage: 0,
     });
     let matched = recipes.match_grid(3, 3, &slots).expect("should match");
     assert_eq!(matched.id, "oak_planks");
@@ -112,10 +118,12 @@ fn shapeless_matches_any_position_and_overlapping_tags() {
     tag_slots[0] = Some(SlotStack {
         kind: ItemKind::Block(BLOCK_OAK_PLANKS),
         count: 1,
+        damage: 0,
     });
     tag_slots[3] = Some(SlotStack {
         kind: ItemKind::Block(BLOCK_BIRCH_PLANKS),
         count: 1,
+        damage: 0,
     });
     let matched = recipes.match_grid(2, 2, &tag_slots).expect("should match");
     assert_eq!(matched.id, "mixed_tag");
@@ -130,6 +138,7 @@ fn shaped_translates_across_3x3_and_mirrors_horizontally() {
         slots[idx] = Some(SlotStack {
             kind: ItemKind::Block(BLOCK_BIRCH_PLANKS),
             count: 1,
+            damage: 0,
         });
     }
     assert_eq!(
@@ -142,14 +151,17 @@ fn shaped_translates_across_3x3_and_mirrors_horizontally() {
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_SAND),
             count: 1,
+            damage: 0,
         }),
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_STONE),
             count: 1,
+            damage: 0,
         }),
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_DIRT),
             count: 1,
+            damage: 0,
         }),
         None,
     ];
@@ -163,6 +175,7 @@ fn shaped_translates_across_3x3_and_mirrors_horizontally() {
     row3[6] = Some(SlotStack {
         kind: ItemKind::Block(BLOCK_DIRT),
         count: 1,
+        damage: 0,
     });
     row3[7] = row3[6];
     row3[8] = row3[6];
@@ -184,6 +197,7 @@ fn shift_craft_respects_inventory_capacity_and_never_dupes() {
             Some(SlotStack {
                 kind: ItemKind::Block(BLOCK_STONE),
                 count: 64,
+                damage: 0,
             }),
         );
     }
@@ -192,6 +206,7 @@ fn shift_craft_respects_inventory_capacity_and_never_dupes() {
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_OAK_PLANKS),
             count: 58,
+            damage: 0,
         }),
     );
 
@@ -199,6 +214,7 @@ fn shift_craft_respects_inventory_capacity_and_never_dupes() {
     grid.slots[0] = Some(SlotStack {
         kind: ItemKind::Block(BLOCK_OAK_LOG),
         count: 5,
+        damage: 0,
     });
     grid.recompute_output(&recipes);
     assert_eq!(grid.output().map(|s| s.count), Some(4));
@@ -227,6 +243,7 @@ fn drag_distribute_even_split_across_2x2_crafts_table() {
     inv.set_cursor(Some(SlotStack {
         kind: ItemKind::Block(BLOCK_OAK_PLANKS),
         count: 10,
+        damage: 0,
     }));
     let targets = [
         ContainerSlot::CraftingInput(0),
@@ -254,6 +271,7 @@ fn drag_distribute_even_split_across_2x2_crafts_table() {
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_CRAFTING_TABLE),
             count: 1,
+            damage: 0,
         })
     );
 }
@@ -271,6 +289,7 @@ fn drag_distribute_single_each_conserves_items_and_skips_ineligible() {
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_STONE),
             count: 12,
+            damage: 0,
         }),
     );
     inv.set_slot(
@@ -278,11 +297,13 @@ fn drag_distribute_single_each_conserves_items_and_skips_ineligible() {
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_OAK_PLANKS),
             count: 63,
+            damage: 0,
         }),
     );
     inv.set_cursor(Some(SlotStack {
         kind: ItemKind::Block(BLOCK_OAK_PLANKS),
         count: 4,
+        damage: 0,
     }));
 
     let targets = [
@@ -324,7 +345,7 @@ fn assets_recipes_json_loads_and_matches_core_progression() {
     let iron_helmet = ItemKind::Item(items.id_by_name("iron_helmet").unwrap());
     let cobble = ItemKind::Block(blocks.id_by_name("cobblestone").unwrap());
     let furnace = ItemKind::Block(blocks.id_by_name("furnace").unwrap());
-    let s = |kind| Some(SlotStack { kind, count: 1 });
+    let s = |kind| Some(SlotStack { kind, count: 1, damage: 0 });
 
     // 3x3 iron pickaxe
     let pick_grid = [

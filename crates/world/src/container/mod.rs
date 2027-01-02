@@ -240,11 +240,10 @@ impl ContainerData {
         for slot in &mut self.slots {
             if let Some(stack) = slot.take() {
                 changed = true;
-                let (leftover, deltas) =
-                    inventory.insert_stack(stack.kind, stack.count as u16, items);
+                let (leftover, deltas) = inventory.insert_slot_stack(stack, items);
                 raw_deltas.extend(deltas);
                 if leftover > 0 {
-                    overflow.push((stack.kind, leftover.min(u8::MAX as u16) as u8));
+                    overflow.push((stack.kind, leftover));
                 }
             }
         }
@@ -284,13 +283,17 @@ impl ContainerData {
                                 inventory.set_cursor(Some(out));
                                 took_from_output = true;
                             }
-                            Some(mut cur) if cur.kind == out.kind => {
+                            Some(mut cur) if cur.can_stack_with(&out) => {
                                 let max = cur.kind.max_stack(items);
                                 let space = max.saturating_sub(cur.count);
                                 if space > 0 {
                                     let take = out.count.min(space);
                                     cur.count += take;
-                                    self.slots[idx] = SlotStack::new(out.kind, out.count - take);
+                                    self.slots[idx] = SlotStack::with_damage(
+                                        out.kind,
+                                        out.count - take,
+                                        out.damage,
+                                    );
                                     inventory.set_cursor(Some(cur));
                                     took_from_output = true;
                                 }
@@ -301,10 +304,10 @@ impl ContainerData {
                 }
                 SlotClickAction::ShiftLeft => {
                     if let Some(out) = prev_slot {
-                        let (leftover, deltas) =
-                            inventory.insert_stack(out.kind, out.count as u16, items);
+                        let (leftover, deltas) = inventory.insert_slot_stack(out, items);
                         if !deltas.is_empty() {
-                            self.slots[idx] = SlotStack::new(out.kind, leftover as u8);
+                            self.slots[idx] =
+                                SlotStack::with_damage(out.kind, leftover, out.damage);
                             res.inventory_deltas = deltas;
                             res.inventory_changed = true;
                             took_from_output = true;
@@ -333,6 +336,7 @@ impl ContainerData {
                         inventory.set_cursor(Some(SlotStack {
                             kind: out.kind,
                             count: out.kind.max_stack(items),
+                            damage: out.damage,
                         }));
                     }
                 }
@@ -354,7 +358,7 @@ impl ContainerData {
                         }
                     }
                     (Some(cur), Some(mut slot_stack)) => {
-                        if cur.kind == slot_stack.kind {
+                        if cur.can_stack_with(&slot_stack) {
                             if can_place(cur.kind) {
                                 let max = cur.kind.max_stack(items);
                                 let space = max.saturating_sub(slot_stack.count);
@@ -362,7 +366,11 @@ impl ContainerData {
                                     let add = cur.count.min(space);
                                     slot_stack.count += add;
                                     self.slots[idx] = Some(slot_stack);
-                                    inventory.set_cursor(SlotStack::new(cur.kind, cur.count - add));
+                                    inventory.set_cursor(SlotStack::with_damage(
+                                        cur.kind,
+                                        cur.count - add,
+                                        cur.damage,
+                                    ));
                                 }
                             }
                         } else if can_place(cur.kind) {
@@ -376,26 +384,40 @@ impl ContainerData {
                     (None, Some(slot_stack)) => {
                         let take = slot_stack.count.div_ceil(2);
                         let remain = slot_stack.count - take;
-                        self.slots[idx] = SlotStack::new(slot_stack.kind, remain);
-                        inventory.set_cursor(SlotStack::new(slot_stack.kind, take));
+                        self.slots[idx] =
+                            SlotStack::with_damage(slot_stack.kind, remain, slot_stack.damage);
+                        inventory.set_cursor(SlotStack::with_damage(
+                            slot_stack.kind,
+                            take,
+                            slot_stack.damage,
+                        ));
                     }
                     (Some(cur), None) => {
                         if can_place(cur.kind) {
                             self.slots[idx] = Some(SlotStack {
                                 kind: cur.kind,
                                 count: 1,
+                                damage: cur.damage,
                             });
-                            inventory.set_cursor(SlotStack::new(cur.kind, cur.count - 1));
+                            inventory.set_cursor(SlotStack::with_damage(
+                                cur.kind,
+                                cur.count - 1,
+                                cur.damage,
+                            ));
                         }
                     }
                     (Some(cur), Some(mut slot_stack)) => {
-                        if cur.kind == slot_stack.kind {
+                        if cur.can_stack_with(&slot_stack) {
                             if can_place(cur.kind) {
                                 let max = cur.kind.max_stack(items);
                                 if slot_stack.count < max {
                                     slot_stack.count += 1;
                                     self.slots[idx] = Some(slot_stack);
-                                    inventory.set_cursor(SlotStack::new(cur.kind, cur.count - 1));
+                                    inventory.set_cursor(SlotStack::with_damage(
+                                        cur.kind,
+                                        cur.count - 1,
+                                        cur.damage,
+                                    ));
                                 }
                             }
                         } else if can_place(cur.kind) {
@@ -406,10 +428,10 @@ impl ContainerData {
                 },
                 SlotClickAction::ShiftLeft => {
                     if let Some(src) = prev_slot {
-                        let (leftover, deltas) =
-                            inventory.insert_stack(src.kind, src.count as u16, items);
+                        let (leftover, deltas) = inventory.insert_slot_stack(src, items);
                         if !deltas.is_empty() {
-                            self.slots[idx] = SlotStack::new(src.kind, leftover as u8);
+                            self.slots[idx] =
+                                SlotStack::with_damage(src.kind, leftover, src.damage);
                             res.inventory_deltas = deltas;
                             res.inventory_changed = true;
                         }
@@ -424,6 +446,7 @@ impl ContainerData {
                         inventory.set_cursor(Some(SlotStack {
                             kind: slot_stack.kind,
                             count: max,
+                            damage: slot_stack.damage,
                         }));
                     }
                 }

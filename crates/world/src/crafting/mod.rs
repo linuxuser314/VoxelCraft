@@ -206,14 +206,18 @@ impl CraftingGrid {
                     inventory.set_cursor(None);
                 }
                 (Some(cur), Some(mut slot_stack)) => {
-                    if cur.kind == slot_stack.kind {
+                    if cur.can_stack_with(&slot_stack) {
                         let max = cur.kind.max_stack(items);
                         let space = max.saturating_sub(slot_stack.count);
                         if space > 0 {
                             let add = cur.count.min(space);
                             slot_stack.count += add;
                             self.slots[idx] = Some(slot_stack);
-                            inventory.set_cursor(SlotStack::new(cur.kind, cur.count - add));
+                            inventory.set_cursor(SlotStack::with_damage(
+                                cur.kind,
+                                cur.count - add,
+                                cur.damage,
+                            ));
                         }
                     } else {
                         self.slots[idx] = Some(cur);
@@ -226,23 +230,37 @@ impl CraftingGrid {
                 (None, Some(slot_stack)) => {
                     let take = slot_stack.count.div_ceil(2);
                     let remain = slot_stack.count - take;
-                    self.slots[idx] = SlotStack::new(slot_stack.kind, remain);
-                    inventory.set_cursor(SlotStack::new(slot_stack.kind, take));
+                    self.slots[idx] =
+                        SlotStack::with_damage(slot_stack.kind, remain, slot_stack.damage);
+                    inventory.set_cursor(SlotStack::with_damage(
+                        slot_stack.kind,
+                        take,
+                        slot_stack.damage,
+                    ));
                 }
                 (Some(cur), None) => {
                     self.slots[idx] = Some(SlotStack {
                         kind: cur.kind,
                         count: 1,
+                        damage: cur.damage,
                     });
-                    inventory.set_cursor(SlotStack::new(cur.kind, cur.count - 1));
+                    inventory.set_cursor(SlotStack::with_damage(
+                        cur.kind,
+                        cur.count - 1,
+                        cur.damage,
+                    ));
                 }
                 (Some(cur), Some(mut slot_stack)) => {
-                    if cur.kind == slot_stack.kind {
+                    if cur.can_stack_with(&slot_stack) {
                         let max = cur.kind.max_stack(items);
                         if slot_stack.count < max {
                             slot_stack.count += 1;
                             self.slots[idx] = Some(slot_stack);
-                            inventory.set_cursor(SlotStack::new(cur.kind, cur.count - 1));
+                            inventory.set_cursor(SlotStack::with_damage(
+                                cur.kind,
+                                cur.count - 1,
+                                cur.damage,
+                            ));
                         }
                     } else {
                         self.slots[idx] = Some(cur);
@@ -252,10 +270,10 @@ impl CraftingGrid {
             },
             SlotClickAction::ShiftLeft => {
                 if let Some(src) = prev_slot {
-                    let (leftover, deltas) =
-                        inventory.insert_stack(src.kind, src.count as u16, items);
+                    let (leftover, deltas) = inventory.insert_slot_stack(src, items);
                     if !deltas.is_empty() {
-                        self.slots[idx] = SlotStack::new(src.kind, leftover as u8);
+                        self.slots[idx] =
+                            SlotStack::with_damage(src.kind, leftover, src.damage);
                         res.inventory_deltas = deltas;
                         res.inventory_changed = true;
                     }
@@ -270,6 +288,7 @@ impl CraftingGrid {
                     inventory.set_cursor(Some(SlotStack {
                         kind: slot_stack.kind,
                         count: max,
+                        damage: slot_stack.damage,
                     }));
                 }
             }
@@ -323,13 +342,14 @@ impl CraftingGrid {
             SlotClickAction::Left | SlotClickAction::Right => {
                 let next_cursor = match inventory.cursor() {
                     None => Some(initial_out),
-                    Some(cur) if cur.kind == initial_out.kind => {
+                    Some(cur) if cur.can_stack_with(&initial_out) => {
                         let max = cur.kind.max_stack(items) as u16;
                         let combined = cur.count as u16 + initial_out.count as u16;
                         if combined <= max {
                             Some(SlotStack {
                                 kind: cur.kind,
                                 count: combined as u8,
+                                damage: cur.damage,
                             })
                         } else {
                             None
@@ -390,6 +410,7 @@ impl CraftingGrid {
                     inventory.set_cursor(Some(SlotStack {
                         kind: initial_out.kind,
                         count: max,
+                        damage: initial_out.damage,
                     }));
                     res.inventory_changed = true;
                 }
@@ -481,6 +502,7 @@ impl CraftingGrid {
             let next_stack = Some(SlotStack {
                 kind: cursor.kind,
                 count: current_count + add,
+                damage: cursor.damage,
             });
             match target {
                 ContainerSlot::Inventory(idx) => {
@@ -526,11 +548,10 @@ impl CraftingGrid {
         for idx in 0..MAX_CRAFTING_SLOTS {
             if let Some(stack) = self.slots[idx].take() {
                 grid_changed = true;
-                let (leftover, deltas) =
-                    inventory.insert_stack(stack.kind, stack.count as u16, items);
+                let (leftover, deltas) = inventory.insert_slot_stack(stack, items);
                 raw_deltas.extend(deltas);
                 if leftover > 0 {
-                    overflow.push((stack.kind, leftover.min(u8::MAX as u16) as u8));
+                    overflow.push((stack.kind, leftover));
                 }
             }
         }
@@ -620,6 +641,7 @@ pub fn preview_drag_distribute(
             SlotStack {
                 kind: cursor.kind,
                 count: current_count + add,
+                damage: cursor.damage,
             },
         ));
         remaining -= add;

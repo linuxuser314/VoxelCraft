@@ -276,6 +276,8 @@ pub(super) fn finish_container_overlay(
                 SlotStack {
                     kind: cursor_stack.kind,
                     count: display_count,
+                    // WHY: Preserve cursor durability wear while rendering drag previews.
+                    damage: cursor_stack.damage,
                 },
                 &state.icons,
                 255,

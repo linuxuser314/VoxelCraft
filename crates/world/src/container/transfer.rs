@@ -93,9 +93,11 @@ impl ContainerData {
             }
             if self.slots[idx].is_none() {
                 let add = remaining.min(max_stack);
+                // WHY: Preserve source item damage when transferring into an empty container slot.
                 self.slots[idx] = Some(SlotStack {
                     kind: src.kind,
                     count: add,
+                    damage: src.damage,
                 });
                 remaining -= add;
                 res.container_changed = true;
@@ -192,9 +194,11 @@ impl ContainerData {
             if add == 0 {
                 continue;
             }
+            // WHY: Keep cursor damage intact when distributing stacks across slots.
             let next_stack = Some(SlotStack {
                 kind: cursor.kind,
                 count: current_count + add,
+                damage: cursor.damage,
             });
             match target {
                 ContainerSlot::Inventory(idx) => {
@@ -295,6 +299,7 @@ pub fn preview_container_drag_distribute(
             SlotStack {
                 kind: cursor.kind,
                 count: current_count + add,
+                damage: cursor.damage,
             },
         ));
         remaining -= add;

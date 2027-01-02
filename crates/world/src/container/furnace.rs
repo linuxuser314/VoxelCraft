@@ -103,10 +103,14 @@ impl FurnaceState {
                     if fuel_stack.count == 1 {
                         slots[FURNACE_SLOT_FUEL] = smelting
                             .fuel_remainder(fuel_stack.kind)
-                            .map(|kind| SlotStack { kind, count: 1 });
+                            .and_then(|kind| SlotStack::new(kind, 1));
                     } else {
-                        slots[FURNACE_SLOT_FUEL] =
-                            SlotStack::new(fuel_stack.kind, fuel_stack.count - 1);
+                        // WHY: Preserve damage metadata if a fuel stack ever carries durability wear.
+                        slots[FURNACE_SLOT_FUEL] = SlotStack::with_damage(
+                            fuel_stack.kind,
+                            fuel_stack.count - 1,
+                            fuel_stack.damage,
+                        );
                     }
                     slots_changed = true;
                 }

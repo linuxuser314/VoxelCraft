@@ -1,3 +1,4 @@
+use crate::{ItemKind, ItemRegistry, ToolKind};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use std::fs;
@@ -274,9 +275,20 @@ pub enum TextureSpec {
 pub struct BlockDef {
     pub id: u8,
     pub name: String,
-    /// Base mining duration in 1/20s ticks (`None`/`Some(0)` = instant, `u16::MAX` = unbreakable).
+    /// Legacy base mining duration in 1/20s ticks (`None`/`Some(0)` = instant, `u16::MAX` = unbreakable).
+    // KEEP: Retained until Pass 3B migrates client/server mining loops onto `compute_break_ticks`.
     #[serde(default)]
     pub mine_ticks: Option<u16>,
+    /// Vanilla-style block hardness (`0.0` = instant break, `< 0.0` = unbreakable, e.g. `-1.0`).
+    #[serde(default)]
+    pub hardness: f32,
+    /// Optional preferred tool class for mining speedups and harvest tier checks.
+    #[serde(default)]
+    pub preferred_tool: Option<ToolKind>,
+    /// Minimum harvest tier required to yield drops (`0` = hand, `1` = wood/gold,
+    /// `2` = stone/copper, `3` = iron, `4` = diamond).
+    #[serde(default)]
+    pub min_tier: u8,
     #[serde(default)]
     pub render: RenderMode,
     /// Whether shared faces between two adjacent blocks of the exact same ID are culled.
@@ -309,6 +321,9 @@ struct BlocksFile {
 pub struct ResolvedBlock {
     pub defined: bool,
     pub mine_ticks: Option<u16>,
+    pub hardness: f32,
+    pub preferred_tool: Option<ToolKind>,
+    pub min_tier: u8,
     pub render: RenderMode,
     pub cull_same: bool,
     pub interact: BlockInteraction,
@@ -319,6 +334,9 @@ impl ResolvedBlock {
     const UNDEFINED: Self = Self {
         defined: false,
         mine_ticks: None,
+        hardness: 0.0,
+        preferred_tool: None,
+        min_tier: 0,
         render: RenderMode::Opaque,
         cull_same: true,
         interact: BlockInteraction::None,
@@ -326,19 +344,86 @@ impl ResolvedBlock {
     };
 
     #[inline]
-    pub const fn is_unbreakable(&self) -> bool {
-        matches!(self.mine_ticks, Some(MINE_TICKS_UNBREAKABLE))
+    pub fn is_unbreakable(&self) -> bool {
+        self.hardness < 0.0 || matches!(self.mine_ticks, Some(MINE_TICKS_UNBREAKABLE))
     }
 
     /// Returns mining duration in seconds (`Some(0.0)` = instant, `None` = unbreakable).
+    // KEEP: Retained for Pass 3A compatibility until Pass 3B switches client interaction to `compute_break_ticks`.
     #[inline]
     pub fn mine_duration_secs(&self) -> Option<f32> {
+        if self.is_unbreakable() {
+            return None;
+        }
         match self.mine_ticks {
             None | Some(0) => Some(0.0),
             Some(MINE_TICKS_UNBREAKABLE) => None,
             Some(ticks) => Some(ticks as f32 * 0.05),
         }
     }
+}
+
+/// Returns `true` if `held_item` satisfies `block`'s preferred tool and harvest tier gate
+/// (granting Survival drops and the `1.5x` break-time multiplier instead of `5.0x`).
+#[inline]
+pub fn can_harvest_block(
+    block: &ResolvedBlock,
+    held_item: Option<ItemKind>,
+    items: &ItemRegistry,
+) -> bool {
+    if !block.defined || block.is_unbreakable() {
+        return false;
+    }
+    if block.min_tier == 0 {
+        return true;
+    }
+    let Some(item_id) = held_item.and_then(ItemKind::item_id) else {
+        return false;
+    };
+    let Some(item_def) = items.get(item_id) else {
+        return false;
+    };
+    let tool_matches = match block.preferred_tool {
+        Some(req_tool) => item_def.tool_type == Some(req_tool),
+        None => true,
+    };
+    tool_matches && item_def.harvest_tier >= block.min_tier
+}
+
+/// Computes the Survival break duration in 20 TPS ticks for `block` mined with `held_item`.
+/// Returns `None` for unbreakable/undefined blocks, `Some(0)` for instant-break blocks
+/// (`hardness == 0.0`), and `Some(ceil(20.0 * hardness * mult / effective_speed))` otherwise.
+#[inline]
+pub fn compute_break_ticks(
+    block: &ResolvedBlock,
+    held_item: Option<ItemKind>,
+    items: &ItemRegistry,
+) -> Option<u32> {
+    if !block.defined || block.is_unbreakable() {
+        return None;
+    }
+    if block.hardness == 0.0 {
+        return Some(0);
+    }
+
+    let multiplier = if can_harvest_block(block, held_item, items) {
+        1.5_f32
+    } else {
+        5.0_f32
+    };
+
+    let effective_speed = match (block.preferred_tool, held_item.and_then(ItemKind::item_id)) {
+        (Some(pref), Some(item_id)) => items
+            .get(item_id)
+            .filter(|def| def.tool_type == Some(pref))
+            // WHY: Guard against non-positive JSON speeds so division never yields NaN/Inf.
+            .map(|def| def.mining_speed.max(1.0))
+            .unwrap_or(1.0),
+        _ => 1.0,
+    };
+
+    let ticks = (20.0_f32 * block.hardness * multiplier / effective_speed).ceil() as u32;
+    Some(ticks.max(1))
 }
 
 /// Runtime block registry loaded from `assets/blocks.json`.
@@ -444,6 +529,9 @@ impl BlockRegistry {
             table[def.id as usize] = ResolvedBlock {
                 defined: true,
                 mine_ticks: def.mine_ticks,
+                hardness: def.hardness,
+                preferred_tool: def.preferred_tool,
+                min_tier: def.min_tier,
                 render: def.render,
                 cull_same,
                 interact: def.interact,
@@ -479,5 +567,161 @@ impl BlockRegistry {
             .iter()
             .find(|def| def.id == block_id)
             .map(|def| def.name.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ITEMS_JSON_PATH;
+    use std::path::PathBuf;
+
+    fn workspace_asset(rel: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(rel)
+    }
+
+    fn load_registries() -> (BlockRegistry, ItemRegistry) {
+        let blocks = BlockRegistry::load_from_file(workspace_asset(BLOCKS_JSON_PATH));
+        let items = ItemRegistry::load_from_file(workspace_asset(ITEMS_JSON_PATH));
+        (blocks, items)
+    }
+
+    fn item_kind(items: &ItemRegistry, name: &str) -> Option<ItemKind> {
+        Some(ItemKind::Item(
+            items
+                .id_by_name(name)
+                .unwrap_or_else(|| panic!("missing test item '{name}'")),
+        ))
+    }
+
+    #[test]
+    fn tool_material_stats_and_armor_durability_loaded() {
+        let (_blocks, items) = load_registries();
+
+        let expected_picks = [
+            ("wooden_pickaxe", 1u8, 2.0f32, 59u16),
+            ("golden_pickaxe", 1, 12.0, 32),
+            ("stone_pickaxe", 2, 4.0, 131),
+            ("copper_pickaxe", 2, 5.0, 190),
+            ("iron_pickaxe", 3, 6.0, 250),
+            ("diamond_pickaxe", 4, 8.0, 1561),
+        ];
+
+        for (name, tier, speed, durability) in expected_picks {
+            let id = items.id_by_name(name).expect(name);
+            let def = items.get(id).expect(name);
+            assert_eq!(def.tool_type, Some(ToolKind::Pickaxe), "{name}");
+            assert_eq!(def.harvest_tier, tier, "{name}");
+            assert!((def.mining_speed - speed).abs() < 1e-6, "{name}");
+            assert_eq!(def.max_durability, durability, "{name}");
+        }
+
+        let armor_prefixes = ["leather", "copper", "iron", "golden", "diamond"];
+        let armor_slots = ["helmet", "chestplate", "leggings", "boots"];
+        for prefix in armor_prefixes {
+            for slot in armor_slots {
+                let name = format!("{prefix}_{slot}");
+                let id = items.id_by_name(&name).expect(&name);
+                let def = items.get(id).expect(&name);
+                assert!(def.tool_type.is_none(), "{name} should not be a mining tool");
+                assert!(def.max_durability > 0, "{name} should have durability");
+            }
+        }
+    }
+
+    #[test]
+    fn harvest_gates_and_gold_wood_tier_limit() {
+        let (blocks, items) = load_registries();
+
+        let wood_pick = item_kind(&items, "wooden_pickaxe");
+        let gold_pick = item_kind(&items, "golden_pickaxe");
+        let stone_pick = item_kind(&items, "stone_pickaxe");
+        let copper_pick = item_kind(&items, "copper_pickaxe");
+        let iron_pick = item_kind(&items, "iron_pickaxe");
+        let diamond_pick = item_kind(&items, "diamond_pickaxe");
+        let wood_axe = item_kind(&items, "wooden_axe");
+
+        // Tier 0 (hand): dirt and oak logs can be harvested bare-handed or with any tool.
+        assert!(can_harvest_block(blocks.get(BLOCK_DIRT), None, &items));
+        assert!(can_harvest_block(blocks.get(BLOCK_OAK_LOG), None, &items));
+
+        // Tier 1 (Wood/Gold): stone & coal ore.
+        let stone = blocks.get(BLOCK_STONE);
+        assert!(!can_harvest_block(stone, None, &items));
+        assert!(!can_harvest_block(stone, wood_axe, &items));
+        assert!(can_harvest_block(stone, wood_pick, &items));
+        assert!(can_harvest_block(stone, gold_pick, &items));
+
+        // Tier 2 (Stone/Copper): iron ore & copper ore — Gold is capped at Wood tier.
+        for ore_id in [BLOCK_IRON_ORE, BLOCK_COPPER_ORE, BLOCK_LAPIS_ORE] {
+            let ore = blocks.get(ore_id);
+            assert!(!can_harvest_block(ore, wood_pick, &items));
+            assert!(!can_harvest_block(ore, gold_pick, &items));
+            assert!(can_harvest_block(ore, stone_pick, &items));
+            assert!(can_harvest_block(ore, copper_pick, &items));
+            assert!(can_harvest_block(ore, iron_pick, &items));
+        }
+
+        // Tier 3 (Iron): diamond ore & gold ore.
+        for ore_id in [BLOCK_DIAMOND_ORE, BLOCK_GOLD_ORE, BLOCK_REDSTONE_ORE] {
+            let ore = blocks.get(ore_id);
+            assert!(!can_harvest_block(ore, stone_pick, &items));
+            assert!(!can_harvest_block(ore, copper_pick, &items));
+            assert!(!can_harvest_block(ore, gold_pick, &items));
+            assert!(can_harvest_block(ore, iron_pick, &items));
+            assert!(can_harvest_block(ore, diamond_pick, &items));
+        }
+
+        // Tier 4 (Diamond): obsidian.
+        let obsidian = blocks.get(BLOCK_OBSIDIAN);
+        assert!(!can_harvest_block(obsidian, None, &items));
+        assert!(!can_harvest_block(obsidian, gold_pick, &items));
+        assert!(!can_harvest_block(obsidian, iron_pick, &items));
+        assert!(can_harvest_block(obsidian, diamond_pick, &items));
+    }
+
+    #[test]
+    fn break_ticks_tool_speeds_obsidian_instant_and_bedrock() {
+        let (blocks, items) = load_registries();
+
+        let wood_pick = item_kind(&items, "wooden_pickaxe");
+        let stone_pick = item_kind(&items, "stone_pickaxe");
+        let copper_pick = item_kind(&items, "copper_pickaxe");
+        let iron_pick = item_kind(&items, "iron_pickaxe");
+        let diamond_pick = item_kind(&items, "diamond_pickaxe");
+        let gold_pick = item_kind(&items, "golden_pickaxe");
+        let diamond_shovel = item_kind(&items, "diamond_shovel");
+
+        // Stone (hardness 1.5, pickaxe, min_tier 1):
+        let stone = blocks.get(BLOCK_STONE);
+        assert_eq!(compute_break_ticks(stone, None, &items), Some(150));
+        assert_eq!(compute_break_ticks(stone, diamond_shovel, &items), Some(150));
+        assert_eq!(compute_break_ticks(stone, wood_pick, &items), Some(23));
+        assert_eq!(compute_break_ticks(stone, stone_pick, &items), Some(12));
+        assert_eq!(compute_break_ticks(stone, copper_pick, &items), Some(9));
+        assert_eq!(compute_break_ticks(stone, iron_pick, &items), Some(8));
+        assert_eq!(compute_break_ticks(stone, diamond_pick, &items), Some(6));
+        assert_eq!(compute_break_ticks(stone, gold_pick, &items), Some(4));
+
+        // Obsidian (hardness 50.0, pickaxe, min_tier 4):
+        let obsidian = blocks.get(BLOCK_OBSIDIAN);
+        assert_eq!(compute_break_ticks(obsidian, None, &items), Some(5000));
+        assert_eq!(compute_break_ticks(obsidian, iron_pick, &items), Some(834));
+        assert_eq!(
+            compute_break_ticks(obsidian, diamond_pick, &items),
+            Some(188)
+        );
+
+        // Instant break (hardness 0.0):
+        let sugarcane = blocks.get(BLOCK_SUGARCANE);
+        assert_eq!(compute_break_ticks(sugarcane, None, &items), Some(0));
+
+        // Unbreakable bedrock (hardness < 0.0):
+        let bedrock = blocks.get(BLOCK_BEDROCK);
+        assert!(bedrock.is_unbreakable());
+        assert!(!can_harvest_block(bedrock, diamond_pick, &items));
+        assert_eq!(compute_break_ticks(bedrock, diamond_pick, &items), None);
     }
 }

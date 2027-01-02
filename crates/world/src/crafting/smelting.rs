@@ -201,6 +201,7 @@ impl SmeltingTable {
                 output: SlotStack {
                     kind: output_kind,
                     count: raw_recipe.count,
+                    damage: 0,
                 },
                 cook_ticks: raw_recipe.cook_ticks,
                 xp: raw_recipe.xp,

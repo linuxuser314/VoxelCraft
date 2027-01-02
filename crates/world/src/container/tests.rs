@@ -17,6 +17,7 @@ fn test_smelting() -> SmeltingTable {
                     output: SlotStack {
                         kind: ITEM_IRON_INGOT,
                         count: 1,
+                        damage: 0,
                     },
                     cook_ticks: 200,
                     xp: 2,
@@ -28,6 +29,7 @@ fn test_smelting() -> SmeltingTable {
                     output: SlotStack {
                         kind: ItemKind::Block(BLOCK_STONE),
                         count: 1,
+                        damage: 0,
                     },
                     cook_ticks: 200,
                     xp: 1,
@@ -52,6 +54,7 @@ fn chest_shift_and_drag_conserve_items() {
         Some(SlotStack {
             kind: ItemKind::Block(BLOCK_COBBLESTONE),
             count: 12,
+            damage: 0,
         }),
     );
 
@@ -65,6 +68,7 @@ fn chest_shift_and_drag_conserve_items() {
     inv.set_cursor(Some(SlotStack {
         kind: ItemKind::Block(BLOCK_COBBLESTONE),
         count: 10,
+        damage: 0,
     }));
     let res = chest.apply_drag_distribute(
         DragDistributeMode::EvenSplit,
@@ -97,6 +101,7 @@ fn furnace_smelts_consumes_fuel_and_awards_xp_on_take() {
         Some(SlotStack {
             kind: ITEM_RAW_IRON,
             count: 2,
+            damage: 0,
         }),
     );
     inv.set_slot(
@@ -104,6 +109,7 @@ fn furnace_smelts_consumes_fuel_and_awards_xp_on_take() {
         Some(SlotStack {
             kind: ITEM_COAL,
             count: 1,
+            damage: 0,
         }),
     );
 
@@ -125,6 +131,7 @@ fn furnace_smelts_consumes_fuel_and_awards_xp_on_take() {
         Some(SlotStack {
             kind: ITEM_IRON_INGOT,
             count: 2,
+            damage: 0,
         })
     );
     assert_eq!(furnace.stored_xp(), 4);
@@ -146,6 +153,7 @@ fn furnace_smelts_consumes_fuel_and_awards_xp_on_take() {
         Some(SlotStack {
             kind: ITEM_IRON_INGOT,
             count: 2,
+            damage: 0,
         })
     );
 }
@@ -161,6 +169,7 @@ fn furnace_lava_bucket_returns_empty_bucket_and_blocks_invalid_slots() {
     inv.set_cursor(Some(SlotStack {
         kind: ITEM_RAW_IRON,
         count: 1,
+        damage: 0,
     }));
     let res = furnace.click_slot(
         FURNACE_SLOT_FUEL as u8,
@@ -195,6 +204,7 @@ fn furnace_lava_bucket_returns_empty_bucket_and_blocks_invalid_slots() {
     inv.set_cursor(Some(SlotStack {
         kind: ITEM_LAVA_BUCKET,
         count: 1,
+        damage: 0,
     }));
     furnace.click_slot(
         FURNACE_SLOT_FUEL as u8,
@@ -211,6 +221,7 @@ fn furnace_lava_bucket_returns_empty_bucket_and_blocks_invalid_slots() {
         Some(SlotStack {
             kind: ITEM_BUCKET,
             count: 1,
+            damage: 0,
         })
     );
 }
@@ -225,6 +236,7 @@ fn transient_container_returns_items_on_clear() {
     inv.set_cursor(Some(SlotStack {
         kind: ItemKind::Block(BLOCK_COBBLESTONE),
         count: 5,
+        damage: 0,
     }));
     table.click_slot(
         ENCHANT_SLOT_TARGET as u8,

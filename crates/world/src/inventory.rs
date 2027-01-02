@@ -79,6 +79,15 @@ impl ItemKind {
             Self::Item(id) => items.max_stack(id).clamp(1, u8::MAX as u16) as u8,
         }
     }
+
+    /// Returns maximum durability uses (`0` for blocks and non-durable items).
+    #[inline]
+    pub fn max_durability(self, items: &ItemRegistry) -> u16 {
+        match self {
+            Self::Block(_) => 0,
+            Self::Item(id) => items.max_durability(id),
+        }
+    }
 }
 
 /// Non-empty stack stored in an inventory slot or held on the UI cursor.
@@ -86,15 +95,67 @@ impl ItemKind {
 pub struct SlotStack {
     pub kind: ItemKind,
     pub count: u8,
+    /// Accumulated durability wear (`0` = undamaged / non-durable).
+    pub damage: u16,
 }
 
 impl SlotStack {
     #[inline]
     pub const fn new(kind: ItemKind, count: u8) -> Option<Self> {
+        Self::with_damage(kind, count, 0)
+    }
+
+    #[inline]
+    pub const fn with_damage(kind: ItemKind, count: u8, damage: u16) -> Option<Self> {
         if count == 0 {
             None
         } else {
-            Some(Self { kind, count })
+            Some(Self {
+                kind,
+                count,
+                damage,
+            })
+        }
+    }
+
+    /// Returns `true` if `self` and `other` can legally merge into one stack.
+    /// Damaged tools/armor (`damage > 0`) never stack with differently damaged items.
+    #[inline]
+    pub fn can_stack_with(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.damage == other.damage
+    }
+
+    /// Returns `true` if this stack carries any durability wear (`damage > 0`).
+    #[inline]
+    pub const fn is_damaged(&self) -> bool {
+        self.damage > 0
+    }
+
+    /// Returns remaining durability fraction in `[0.0, 1.0]` for durable items, or `None` if non-durable.
+    #[inline]
+    pub fn durability_fraction(&self, items: &ItemRegistry) -> Option<f32> {
+        let max_dur = self.kind.max_durability(items);
+        if max_dur == 0 {
+            return None;
+        }
+        let remaining = max_dur.saturating_sub(self.damage);
+        Some((remaining as f32 / max_dur as f32).clamp(0.0, 1.0))
+    }
+
+    /// Applies `amount` durability wear to this stack. Returns `None` if the item breaks
+    /// (`damage >= max_durability` on a single-item stack), or `Some(updated)` otherwise.
+    #[inline]
+    pub fn apply_wear(mut self, amount: u16, items: &ItemRegistry) -> Option<Self> {
+        let max_dur = self.kind.max_durability(items);
+        if max_dur == 0 || amount == 0 {
+            return Some(self);
+        }
+        let next_damage = self.damage.saturating_add(amount);
+        if next_damage >= max_dur {
+            Self::new(self.kind, self.count - 1)
+        } else {
+            self.damage = next_damage;
+            Some(self)
         }
     }
 }
@@ -170,6 +231,7 @@ impl PlayerInventory {
             inv.slots[idx] = Some(SlotStack {
                 kind: ItemKind::Block(block_id),
                 count: DEFAULT_BLOCK_MAX_STACK,
+                damage: 0,
             });
         }
         inv
@@ -192,7 +254,7 @@ impl PlayerInventory {
 
     #[inline]
     pub fn set_cursor(&mut self, cursor: Option<SlotStack>) -> bool {
-        let normalized = cursor.and_then(|s| SlotStack::new(s.kind, s.count));
+        let normalized = cursor.and_then(|s| SlotStack::with_damage(s.kind, s.count, s.damage));
         if self.cursor == normalized {
             return false;
         }
@@ -206,7 +268,7 @@ impl PlayerInventory {
         if index >= INVENTORY_SLOTS {
             return None;
         }
-        let normalized = stack.and_then(|s| SlotStack::new(s.kind, s.count));
+        let normalized = stack.and_then(|s| SlotStack::with_damage(s.kind, s.count, s.damage));
         if self.slots[index] == normalized {
             return None;
         }
@@ -275,10 +337,12 @@ impl PlayerInventory {
         for &d in deltas {
             let idx = d.slot as usize;
             if idx < INVENTORY_SLOTS {
-                self.slots[idx] = d.stack.and_then(|s| SlotStack::new(s.kind, s.count));
+                self.slots[idx] = d
+                    .stack
+                    .and_then(|s| SlotStack::with_damage(s.kind, s.count, s.damage));
             }
         }
-        self.cursor = cursor.and_then(|s| SlotStack::new(s.kind, s.count));
+        self.cursor = cursor.and_then(|s| SlotStack::with_damage(s.kind, s.count, s.damage));
         if let Some(slot) = selected_hotbar {
             self.selected_hotbar = slot.min((HOTBAR_SLOTS - 1) as u8);
         }
@@ -303,21 +367,21 @@ impl PlayerInventory {
         }
     }
 
-    /// Returns `true` if at least 1 unit of `kind` can fit in any slot (`0..36`).
+    /// Returns `true` if at least 1 undamaged unit of `kind` can fit in any slot (`0..36`).
     /// Used by the drop pool to suppress magnet attraction when inventory is full.
     pub fn can_accept_kind(&self, kind: ItemKind, items: &ItemRegistry) -> bool {
         let max_stack = kind.max_stack(items);
         for slot in &self.slots {
             match slot {
                 None => return true,
-                Some(s) if s.kind == kind && s.count < max_stack => return true,
+                Some(s) if s.kind == kind && s.damage == 0 && s.count < max_stack => return true,
                 _ => {}
             }
         }
         false
     }
 
-    /// Returns `true` if the full `count` units of `kind` fit across existing stacks and empty slots.
+    /// Returns `true` if the full `count` undamaged units of `kind` fit across existing stacks and empty slots.
     /// Used by shift-craft so ingredients are never consumed when the output cannot be stored.
     pub fn can_fit_exact(&self, kind: ItemKind, count: u8, items: &ItemRegistry) -> bool {
         if count == 0 {
@@ -328,7 +392,7 @@ impl PlayerInventory {
         for slot in &self.slots {
             match slot {
                 None => capacity = capacity.saturating_add(max_stack),
-                Some(s) if s.kind == kind && (s.count as u16) < max_stack => {
+                Some(s) if s.kind == kind && s.damage == 0 && (s.count as u16) < max_stack => {
                     capacity = capacity.saturating_add(max_stack - s.count as u16);
                 }
                 _ => {}
@@ -340,8 +404,8 @@ impl PlayerInventory {
         false
     }
 
-    /// Inserts up to `count` units of `kind` (merging into partial stacks first, then empty slots,
-    /// scanning hotbar `0..9` before main storage `9..36`). Returns `(leftover, deltas)`.
+    /// Inserts up to `count` undamaged units of `kind` (merging into partial undamaged stacks first,
+    /// then empty slots, scanning hotbar `0..9` before main storage `9..36`). Returns `(leftover, deltas)`.
     pub fn insert_stack(
         &mut self,
         kind: ItemKind,
@@ -355,13 +419,14 @@ impl PlayerInventory {
         let mut remaining = count;
         let mut deltas = Vec::new();
 
-        // Pass 1: top up existing partial stacks of the same ItemKind.
+        // Pass 1: top up existing undamaged partial stacks of the same ItemKind.
         for idx in 0..INVENTORY_SLOTS {
             if remaining == 0 {
                 break;
             }
             if let Some(stack) = self.slots[idx].as_mut()
                 && stack.kind == kind
+                && stack.damage == 0
                 && stack.count < max_stack
             {
                 let space = (max_stack - stack.count) as u16;
@@ -382,9 +447,73 @@ impl PlayerInventory {
             }
             if self.slots[idx].is_none() {
                 let add = remaining.min(max_stack as u16) as u8;
-                let new_stack = Some(SlotStack { kind, count: add });
+                let new_stack = Some(SlotStack {
+                    kind,
+                    count: add,
+                    damage: 0,
+                });
                 self.slots[idx] = new_stack;
                 remaining -= add as u16;
+                deltas.push(SlotDelta {
+                    slot: idx as u8,
+                    stack: new_stack,
+                });
+            }
+        }
+
+        if !deltas.is_empty() {
+            self.bump_revision();
+        }
+        (remaining, deltas)
+    }
+
+    /// Inserts a `SlotStack` while preserving its durability `damage`, merging only into
+    /// stacks with matching `kind` and `damage` before occupying empty slots.
+    pub fn insert_slot_stack(
+        &mut self,
+        stack: SlotStack,
+        items: &ItemRegistry,
+    ) -> (u8, Vec<SlotDelta>) {
+        if stack.count == 0 {
+            return (0, Vec::new());
+        }
+        let max_stack = stack.kind.max_stack(items);
+        let mut remaining = stack.count;
+        let mut deltas = Vec::new();
+
+        // Pass 1: merge only into matching kind + damage stacks.
+        for idx in 0..INVENTORY_SLOTS {
+            if remaining == 0 {
+                break;
+            }
+            if let Some(dst) = self.slots[idx].as_mut()
+                && dst.can_stack_with(&stack)
+                && dst.count < max_stack
+            {
+                let add = remaining.min(max_stack - dst.count);
+                dst.count += add;
+                remaining -= add;
+                deltas.push(SlotDelta {
+                    slot: idx as u8,
+                    stack: Some(*dst),
+                });
+            }
+        }
+
+        // Pass 2: occupy empty slots while keeping `stack.damage` intact.
+        for idx in 0..INVENTORY_SLOTS {
+            if remaining == 0 {
+                break;
+            }
+            if self.slots[idx].is_none() {
+                let add = remaining.min(max_stack);
+                let new_stack = Some(SlotStack {
+                    kind: stack.kind,
+                    count: add,
+                    damage: stack.damage,
+                });
+                self.slots[idx] = new_stack;
+                remaining -= add;
                 deltas.push(SlotDelta {
                     slot: idx as u8,
                     stack: new_stack,
@@ -405,7 +534,7 @@ impl PlayerInventory {
         if stack.kind != ItemKind::Block(expected_block) || stack.count == 0 {
             return None;
         }
-        let next = SlotStack::new(stack.kind, stack.count - 1);
+        let next = SlotStack::with_damage(stack.kind, stack.count - 1, stack.damage);
         self.slots[idx] = next;
         self.bump_revision();
         Some(SlotDelta {
@@ -451,14 +580,15 @@ impl PlayerInventory {
                     });
                 }
                 (Some(cur), Some(mut slot_stack)) => {
-                    if cur.kind == slot_stack.kind {
+                    if cur.can_stack_with(&slot_stack) {
                         let max = cur.kind.max_stack(items);
                         let space = max.saturating_sub(slot_stack.count);
                         if space > 0 {
                             let add = cur.count.min(space);
                             slot_stack.count += add;
                             self.slots[idx] = Some(slot_stack);
-                            self.cursor = SlotStack::new(cur.kind, cur.count - add);
+                            self.cursor =
+                                SlotStack::with_damage(cur.kind, cur.count - add, cur.damage);
                             deltas.push(SlotDelta {
                                 slot: slot_idx,
                                 stack: Some(slot_stack),
@@ -480,8 +610,9 @@ impl PlayerInventory {
                     // Pick up ceiling half into cursor, leave floor half in slot.
                     let take = slot_stack.count.div_ceil(2);
                     let remain = slot_stack.count - take;
-                    self.cursor = SlotStack::new(slot_stack.kind, take);
-                    let next_slot = SlotStack::new(slot_stack.kind, remain);
+                    self.cursor = SlotStack::with_damage(slot_stack.kind, take, slot_stack.damage);
+                    let next_slot =
+                        SlotStack::with_damage(slot_stack.kind, remain, slot_stack.damage);
                     self.slots[idx] = next_slot;
                     deltas.push(SlotDelta {
                         slot: slot_idx,
@@ -492,21 +623,23 @@ impl PlayerInventory {
                     let placed = SlotStack {
                         kind: cur.kind,
                         count: 1,
+                        damage: cur.damage,
                     };
                     self.slots[idx] = Some(placed);
-                    self.cursor = SlotStack::new(cur.kind, cur.count - 1);
+                    self.cursor = SlotStack::with_damage(cur.kind, cur.count - 1, cur.damage);
                     deltas.push(SlotDelta {
                         slot: slot_idx,
                         stack: Some(placed),
                     });
                 }
                 (Some(cur), Some(mut slot_stack)) => {
-                    if cur.kind == slot_stack.kind {
+                    if cur.can_stack_with(&slot_stack) {
                         let max = cur.kind.max_stack(items);
                         if slot_stack.count < max {
                             slot_stack.count += 1;
                             self.slots[idx] = Some(slot_stack);
-                            self.cursor = SlotStack::new(cur.kind, cur.count - 1);
+                            self.cursor =
+                                SlotStack::with_damage(cur.kind, cur.count - 1, cur.damage);
                             deltas.push(SlotDelta {
                                 slot: slot_idx,
                                 stack: Some(slot_stack),
@@ -532,13 +665,13 @@ impl PlayerInventory {
                     let max = src.kind.max_stack(items);
                     let mut remaining = src.count;
 
-                    // Merge into matching partial stacks in target section first.
+                    // Merge into matching partial stacks (same kind + damage) in target section first.
                     for dst_idx in target_range.clone() {
                         if remaining == 0 {
                             break;
                         }
                         if let Some(dst) = self.slots[dst_idx].as_mut()
-                            && dst.kind == src.kind
+                            && dst.can_stack_with(&src)
                             && dst.count < max
                         {
                             let add = remaining.min(max - dst.count);
@@ -561,6 +694,7 @@ impl PlayerInventory {
                             let next = Some(SlotStack {
                                 kind: src.kind,
                                 count: add,
+                                damage: src.damage,
                             });
                             self.slots[dst_idx] = next;
                             remaining -= add;
@@ -572,7 +706,7 @@ impl PlayerInventory {
                     }
 
                     if remaining != src.count {
-                        let next_src = SlotStack::new(src.kind, remaining);
+                        let next_src = SlotStack::with_damage(src.kind, remaining, src.damage);
                         self.slots[idx] = next_src;
                         deltas.push(SlotDelta {
                             slot: slot_idx,
@@ -591,6 +725,7 @@ impl PlayerInventory {
                     self.cursor = Some(SlotStack {
                         kind: slot_stack.kind,
                         count: max,
+                        damage: slot_stack.damage,
                     });
                 }
             }
@@ -638,9 +773,10 @@ impl PlayerInventory {
                         self.cursor = Some(SlotStack {
                             kind,
                             count: if full_stack { max } else { 1 },
+                            damage: 0,
                         });
                     }
-                    Some(mut cur) if cur.kind == kind => {
+                    Some(mut cur) if cur.kind == kind && cur.damage == 0 => {
                         cur.count = if full_stack {
                             max
                         } else {
@@ -755,6 +891,7 @@ impl PlayerInventory {
         let stack = Some(SlotStack {
             kind,
             count: kind.max_stack(items),
+            damage: 0,
         });
         self.slots[target_hb] = stack;
         let selected_changed = self.selected_hotbar != target_hb as u8;
@@ -779,7 +916,7 @@ impl PlayerInventory {
         }
         let stack = self.slots[idx]?;
         let take = if whole_stack { stack.count } else { 1 };
-        let next = SlotStack::new(stack.kind, stack.count - take);
+        let next = SlotStack::with_damage(stack.kind, stack.count - take, stack.damage);
         self.slots[idx] = next;
         self.bump_revision();
         Some((
@@ -796,7 +933,7 @@ impl PlayerInventory {
     pub fn drop_cursor(&mut self, whole_stack: bool) -> Option<(ItemKind, u8)> {
         let cur = self.cursor?;
         let take = if whole_stack { cur.count } else { 1 };
-        self.cursor = SlotStack::new(cur.kind, cur.count - take);
+        self.cursor = SlotStack::with_damage(cur.kind, cur.count - take, cur.damage);
         self.bump_revision();
         Some((cur.kind, take))
     }
@@ -810,13 +947,13 @@ impl PlayerInventory {
         let Some(cur) = self.cursor.take() else {
             return (None, Vec::new(), false);
         };
-        let (leftover, deltas) = self.insert_stack(cur.kind, cur.count as u16, items);
+        let (leftover, deltas) = self.insert_slot_stack(cur, items);
         if deltas.is_empty() {
             // Cursor was cleared even if nothing could be inserted into slots.
             self.bump_revision();
         }
         let drop_overflow = if leftover > 0 {
-            Some((cur.kind, leftover.min(u8::MAX as u16) as u8))
+            Some((cur.kind, leftover))
         } else {
             None
         };
@@ -898,5 +1035,84 @@ impl PickupReceiver for InventoryPickupAdapter<'_> {
                 leftover
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ITEMS_JSON_PATH;
+    use std::path::PathBuf;
+
+    fn load_items() -> ItemRegistry {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(ITEMS_JSON_PATH);
+        ItemRegistry::load_from_file(path)
+    }
+
+    #[test]
+    fn slot_stack_durability_wear_and_breaking() {
+        let items = load_items();
+        let gold_pick = ItemKind::Item(items.id_by_name("golden_pickaxe").unwrap());
+        let stack = SlotStack::new(gold_pick, 1).unwrap();
+
+        assert_eq!(stack.damage, 0);
+        assert!(!stack.is_damaged());
+        assert_eq!(stack.durability_fraction(&items), Some(1.0));
+
+        let half = stack.apply_wear(16, &items).unwrap();
+        assert!(half.is_damaged());
+        assert_eq!(half.damage, 16);
+        let frac = half.durability_fraction(&items).unwrap();
+        assert!((frac - 0.5).abs() < 1e-6);
+
+        let almost_broken = half.apply_wear(15, &items).unwrap();
+        assert_eq!(almost_broken.damage, 31);
+        assert!(almost_broken.apply_wear(1, &items).is_none());
+
+        // Non-durable items remain undamaged and never break on wear.
+        let stone = SlotStack::new(ItemKind::Block(BLOCK_STONE), 8).unwrap();
+        assert_eq!(stone.durability_fraction(&items), None);
+        assert_eq!(stone.apply_wear(10, &items), Some(stone));
+    }
+
+    #[test]
+    fn damaged_items_do_not_stack_with_differently_damaged_items() {
+        let items = load_items();
+        let iron_pick = ItemKind::Item(items.id_by_name("iron_pickaxe").unwrap());
+        let coal = ItemKind::Item(items.id_by_name("coal").unwrap());
+
+        let fresh_pick = SlotStack::new(iron_pick, 1).unwrap();
+        let worn_pick = SlotStack::with_damage(iron_pick, 1, 25).unwrap();
+        let heavier_worn_pick = SlotStack::with_damage(iron_pick, 1, 100).unwrap();
+
+        assert!(!fresh_pick.can_stack_with(&worn_pick));
+        assert!(!worn_pick.can_stack_with(&heavier_worn_pick));
+
+        // Left-clicking a worn pickaxe onto a fresh pickaxe swaps them while preserving damage.
+        let mut inv = PlayerInventory::new();
+        inv.set_slot(0, Some(fresh_pick));
+        inv.set_cursor(Some(worn_pick));
+        let (changed, _) = inv.click_slot(0, SlotClickAction::Left, GameMode::Survival, &items);
+        assert!(changed);
+        assert_eq!(inv.slot(0), Some(worn_pick));
+        assert_eq!(inv.cursor(), Some(fresh_pick));
+
+        // Returning a damaged cursor item to inventory keeps its durability wear intact.
+        inv.set_cursor(Some(heavier_worn_pick));
+        let (overflow, _, returned) = inv.return_cursor_to_inventory(&items);
+        assert!(returned);
+        assert!(overflow.is_none());
+        assert_eq!(inv.slot(1), Some(heavier_worn_pick));
+
+        // Even for stackable items, undamaged inserts do not merge into a damaged stack.
+        let mut inv2 = PlayerInventory::new();
+        let damaged_coal = SlotStack::with_damage(coal, 4, 2).unwrap();
+        inv2.set_slot(0, Some(damaged_coal));
+        let (leftover, _) = inv2.insert_stack(coal, 3, &items);
+        assert_eq!(leftover, 0);
+        assert_eq!(inv2.slot(0), Some(damaged_coal));
+        assert_eq!(inv2.slot(1), SlotStack::new(coal, 3));
     }
 }

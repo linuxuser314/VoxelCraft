@@ -10,6 +10,22 @@ fn default_max_stack() -> u16 {
     DEFAULT_ITEM_MAX_STACK
 }
 
+fn default_mining_speed() -> f32 {
+    1.0
+}
+
+/// Tool classification shared between `blocks.json` (`preferred_tool`) and `items.json` (`tool_type`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    Pickaxe,
+    Axe,
+    Shovel,
+    Hoe,
+    Sword,
+    Shears,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct ItemDef {
     pub id: u16,
@@ -18,6 +34,18 @@ pub struct ItemDef {
     pub texture: String,
     #[serde(default = "default_max_stack")]
     pub max_stack: u16,
+    /// Optional tool category used for preferred-tool speedups and harvest tier checks.
+    #[serde(default)]
+    pub tool_type: Option<ToolKind>,
+    /// Harvest tier (`0` = hand, `1` = wood/gold, `2` = stone/copper, `3` = iron, `4` = diamond).
+    #[serde(default)]
+    pub harvest_tier: u8,
+    /// Mining speed multiplier when breaking blocks matching `tool_type` (defaults to `1.0`).
+    #[serde(default = "default_mining_speed")]
+    pub mining_speed: f32,
+    /// Maximum durability uses (`0` = non-durable / indestructible item).
+    #[serde(default)]
+    pub max_durability: u16,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,6 +156,12 @@ impl ItemRegistry {
         self.get(id)
             .map(|d| d.max_stack.max(1))
             .unwrap_or(DEFAULT_ITEM_MAX_STACK)
+    }
+
+    /// Returns maximum durability uses for `id`, or `0` if unknown or non-durable.
+    #[inline]
+    pub fn max_durability(&self, id: u16) -> u16 {
+        self.get(id).map(|d| d.max_durability).unwrap_or(0)
     }
 
     // KEEP: Used by Part 2 2D item instanced renderer to look up Texture2DArray layer.
