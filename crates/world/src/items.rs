@@ -3,16 +3,9 @@ use std::sync::OnceLock;
 
 pub const DEFAULT_ITEM_MAX_STACK: u16 = 64;
 
-/// Tool classification shared between blocks (`preferred_tool`) and items (`tool_type`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ToolKind {
-    Pickaxe,
-    Axe,
-    Shovel,
-    Hoe,
-    Sword,
-    Shears,
-}
+// KEEP: Re-exported from `assetgen` so `world::ToolKind` and `world::items::ToolKind`
+// share exact type identity with `assetgen::BlockRomEntry` and `assetgen::ItemRomEntry`.
+pub use assetgen::ToolKind;
 
 #[derive(Clone, Debug)]
 pub struct ItemDef {

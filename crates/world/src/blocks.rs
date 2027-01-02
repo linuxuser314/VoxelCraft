@@ -1,90 +1,7 @@
 use crate::{BLOCK_ROM, ITEM_ROM, ItemKind, ItemRegistry, SLUG_INDEX, ToolKind, lookup_slug};
 
-pub const BLOCK_AIR: u8 = 0;
-pub const BLOCK_STONE: u8 = 1;
-pub const BLOCK_GRASS: u8 = 2;
-pub const BLOCK_GRASS_DIRT: u8 = BLOCK_GRASS;
-pub const BLOCK_WOOD: u8 = 3;
-pub const BLOCK_BRICK: u8 = 4;
-pub const BLOCK_DIRT: u8 = 5;
-pub const BLOCK_OAK_LOG: u8 = 6;
-pub const BLOCK_OAK_LEAVES: u8 = 7;
-pub const BLOCK_LEAVES: u8 = BLOCK_OAK_LEAVES;
-pub const BLOCK_GLASS: u8 = 8;
-pub const BLOCK_WATER: u8 = 9;
-pub const BLOCK_SAND: u8 = 10;
-pub const BLOCK_GRAVEL: u8 = 11;
-pub const BLOCK_DEEPSLATE: u8 = 12;
-pub const BLOCK_BEDROCK: u8 = 13;
-pub const BLOCK_COAL_ORE: u8 = 14;
-pub const BLOCK_IRON_ORE: u8 = 15;
-pub const BLOCK_GOLD_ORE: u8 = 16;
-pub const BLOCK_DIAMOND_ORE: u8 = 17;
-pub const BLOCK_REDSTONE_ORE: u8 = 18;
-pub const BLOCK_LAPIS_ORE: u8 = 19;
-pub const BLOCK_EMERALD_ORE: u8 = 20;
-pub const BLOCK_COPPER_ORE: u8 = 21;
-pub const BLOCK_DEEPSLATE_COAL_ORE: u8 = 22;
-pub const BLOCK_DEEPSLATE_IRON_ORE: u8 = 23;
-pub const BLOCK_DEEPSLATE_GOLD_ORE: u8 = 24;
-pub const BLOCK_DEEPSLATE_DIAMOND_ORE: u8 = 25;
-pub const BLOCK_DEEPSLATE_REDSTONE_ORE: u8 = 26;
-pub const BLOCK_DEEPSLATE_LAPIS_ORE: u8 = 27;
-pub const BLOCK_DEEPSLATE_EMERALD_ORE: u8 = 28;
-pub const BLOCK_DEEPSLATE_COPPER_ORE: u8 = 29;
-pub const BLOCK_OAK_PLANKS: u8 = 30;
-pub const BLOCK_BIRCH_LOG: u8 = 31;
-pub const BLOCK_BIRCH_LEAVES: u8 = 32;
-pub const BLOCK_BIRCH_PLANKS: u8 = 33;
-pub const BLOCK_SPRUCE_LOG: u8 = 34;
-pub const BLOCK_SPRUCE_LEAVES: u8 = 35;
-pub const BLOCK_SPRUCE_PLANKS: u8 = 36;
-pub const BLOCK_CRAFTING_TABLE: u8 = 37;
-pub const BLOCK_SUGARCANE: u8 = 38;
-pub const BLOCK_FARMLAND_DRY: u8 = 39;
-pub const BLOCK_FARMLAND_WET: u8 = 40;
-pub const BLOCK_OBSIDIAN: u8 = 41;
-pub const BLOCK_COBBLESTONE: u8 = 42;
-pub const BLOCK_SMOOTH_STONE: u8 = 43;
-pub const BLOCK_BOOKSHELF: u8 = 44;
-pub const BLOCK_HAY_BLOCK: u8 = 45;
-pub const BLOCK_CHEST: u8 = 46;
-pub const BLOCK_FURNACE: u8 = 47;
-pub const BLOCK_ENCHANTING_TABLE: u8 = 48;
-pub const BLOCK_ANVIL: u8 = 49;
-pub const BLOCK_BREWING_STAND: u8 = 50;
-pub const BLOCK_BLAST_FURNACE: u8 = 51;
-pub const BLOCK_SMOKER: u8 = 52;
-pub const BLOCK_CARTOGRAPHY_TABLE: u8 = 53;
-pub const BLOCK_FLETCHING_TABLE: u8 = 54;
-pub const BLOCK_GRINDSTONE: u8 = 55;
-pub const BLOCK_LECTERN: u8 = 56;
-pub const BLOCK_LOOM: u8 = 57;
-pub const BLOCK_SMITHING_TABLE: u8 = 58;
-pub const BLOCK_STONECUTTER: u8 = 59;
-pub const BLOCK_BARREL: u8 = 60;
-pub const BLOCK_COMPOSTER: u8 = 61;
-pub const BLOCK_CAULDRON: u8 = 62;
-pub const BLOCK_COAL_BLOCK: u8 = 63;
-pub const BLOCK_IRON_BLOCK: u8 = 64;
-pub const BLOCK_RAW_IRON_BLOCK: u8 = 65;
-pub const BLOCK_GOLD_BLOCK: u8 = 66;
-pub const BLOCK_RAW_GOLD_BLOCK: u8 = 67;
-pub const BLOCK_COPPER_BLOCK: u8 = 68;
-pub const BLOCK_RAW_COPPER_BLOCK: u8 = 69;
-pub const BLOCK_DIAMOND_BLOCK: u8 = 70;
-pub const BLOCK_EMERALD_BLOCK: u8 = 71;
-pub const BLOCK_LAPIS_BLOCK: u8 = 72;
-pub const BLOCK_REDSTONE_BLOCK: u8 = 73;
-pub const BLOCK_STRIPPED_OAK_LOG: u8 = 74;
-pub const BLOCK_STRIPPED_BIRCH_LOG: u8 = 75;
-pub const BLOCK_STRIPPED_SPRUCE_LOG: u8 = 76;
-pub const BLOCK_OAK_SAPLING: u8 = 77;
-pub const BLOCK_BIRCH_SAPLING: u8 = 78;
-pub const BLOCK_SPRUCE_SAPLING: u8 = 79;
-pub const BLOCK_WHEAT_CROP: u8 = 80;
-pub const BLOCK_CARROT_CROP: u8 = 81;
-pub const BLOCK_POTATO_CROP: u8 = 82;
+// KEEP: Re-exported from `assetgen` so `world::BLOCK_*` and `world::blocks::BLOCK_*` stay intact.
+pub use assetgen::block_ids::*;
 
 /// Cardinal directions matching mesher face indices and shader shading:
 /// `0: +X`, `1: -X`, `2: +Y (top)`, `3: -Y (bottom)`, `4: +Z`, `5: -Z`.
@@ -209,30 +126,9 @@ pub const fn world_face_to_local(world_face: Face, facing: Face) -> Face {
     }
 }
 
-/// Transparency / render-pass classification for blocks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RenderMode {
-    /// Fully solid block; culls adjacent faces behind it.
-    #[default]
-    Opaque,
-    /// Alpha-tested cutout (e.g. leaves, glass); discards alpha < 0.5 and writes depth.
-    Cutout,
-    /// Alpha-blended translucent (e.g. water, tinted glass); drawn back-to-front without depth writes.
-    Translucent,
-}
-
-/// Right-click interaction behavior configured per block.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BlockInteraction {
-    #[default]
-    None,
-    CraftingTable,
-    Chest,
-    Furnace,
-    EnchantingTable,
-    Anvil,
-    BrewingStand,
-}
+// KEEP: Re-exported from `assetgen` so `world::RenderMode` and `world::BlockInteraction`
+// share exact type identity with `assetgen::BlockRomEntry`.
+pub use assetgen::{BlockInteraction, RenderMode};
 
 /// Compact runtime entry stored in a flat 256-slot table for O(1) meshing & gameplay lookups.
 #[derive(Clone, Copy, Debug)]

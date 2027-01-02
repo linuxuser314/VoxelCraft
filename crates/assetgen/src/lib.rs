@@ -1,14 +1,19 @@
-//! Deterministic in-memory 16x16 RGBA texture atlas synthesizer for VoxelCraft.
-//!
-//! Produces the exact layer layout expected by `world::BLOCK_ROM`, `world::ITEM_ROM`,
-//! and `client::render::generated_assets::RENDER_LUT` with zero `std::fs` reads.
+//! Single-source-of-truth block/item/ROM data and deterministic in-memory 16x16 RGBA
+//! texture atlas synthesizer for VoxelCraft with zero `std::fs` reads.
 
+pub mod block_ids;
 pub mod blocks_natural;
 pub mod blocks_wood_crops;
 pub mod blocks_workstations;
 pub mod canvas;
 pub mod items_food_tools;
 pub mod items_materials;
+pub mod rom_data;
+pub mod types;
+
+pub use block_ids::*;
+pub use rom_data::*;
+pub use types::*;
 
 use canvas::{Canvas, Rgb, SIZE};
 
@@ -371,7 +376,7 @@ mod tests {
             (atlas.layers as usize) * ATLAS_TILE_BYTES
         );
 
-        for blk in world::BLOCK_ROM {
+        for blk in BLOCK_ROM {
             for &layer in &blk.face_textures {
                 let slice = atlas
                     .layer_rgba(layer)
@@ -384,7 +389,7 @@ mod tests {
             }
         }
 
-        for item in world::ITEM_ROM {
+        for item in ITEM_ROM {
             let slice = atlas
                 .layer_rgba(item.texture_layer)
                 .expect("item texture layer in bounds");

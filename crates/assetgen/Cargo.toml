@@ -4,5 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-world = { path = "../world" }
+# KEEP: Retained until Seam 3 confirms whether painter/canvas modules still reference `image`.
 image.workspace = true

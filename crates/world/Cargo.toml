@@ -8,5 +8,6 @@ default = []
 server = []
 
 [dependencies]
+assetgen = { path = "../assetgen" }
 glam.workspace = true
 rustc-hash.workspace = true

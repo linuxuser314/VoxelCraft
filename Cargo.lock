@@ -124,7 +124,6 @@ name = "assetgen"
 version = "0.1.0"
 dependencies = [
  "image",
- "world",
 ]
 
 [[package]]
@@ -3036,6 +3035,7 @@ dependencies = [
 name = "world"
 version = "0.1.0"
 dependencies = [
+ "assetgen",
  "glam",
  "rustc-hash 2.1.5",
 ]
