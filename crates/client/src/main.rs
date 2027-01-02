@@ -25,7 +25,7 @@ use telemetry::{DebugMetrics, RenderStats, TelemetryTracker};
 use ui::{InputTarget, UiCommand, UiOverlay};
 
 const SEED: u32 = 42;
-const RENDER_DISTANCE: i32 = 16;
+const RENDER_DISTANCE: i32 = 32;
 const MAX_CHUNKS_INGESTED_PER_FRAME: usize = 128;
 const MAX_MESHES_PER_FRAME: usize = 48;
 
