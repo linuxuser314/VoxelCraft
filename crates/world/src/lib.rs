@@ -1,18 +1,22 @@
 pub mod blocks;
+pub mod cold_pools;
 pub mod container;
 pub mod crafting;
 pub mod drops;
 pub mod inventory;
 pub mod items;
 pub mod mob;
+pub mod rom;
 
 pub use blocks::*;
+pub use cold_pools::*;
 pub use container::*;
 pub use crafting::*;
 pub use drops::*;
 pub use inventory::*;
 pub use items::*;
 pub use mob::*;
+pub use rom::*;
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
