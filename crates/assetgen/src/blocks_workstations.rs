@@ -215,7 +215,11 @@ fn bookshelf() -> Canvas {
         let mut rng = Rng::new(seed);
         let mut x = 1;
         while x < 15 {
-            let w = if x + 2 <= 15 && rng.chance(1, 2) { 2 } else { 1 };
+            let w = if x + 2 <= 15 && rng.chance(1, 2) {
+                2
+            } else {
+                1
+            };
             let tall = rng.chance(2, 3);
             let top = if tall { row_y } else { row_y + 1 };
             let col = palette[rng.range_usize(0, palette.len())];

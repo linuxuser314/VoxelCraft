@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use crate::{
-    BLOCK_AIR, BlockRegistry, FURNACE_SMELT_TICKS, ItemKind, ItemRegistry, SlotStack,
-};
+use crate::{BLOCK_AIR, BlockRegistry, FURNACE_SMELT_TICKS, ItemKind, ItemRegistry, SlotStack};
 
 pub const SMELTING_JSON_PATH: &str = "assets/smelting.json";
 
@@ -175,8 +173,8 @@ impl SmeltingTable {
         };
 
         for raw_recipe in &parsed.recipes {
-            let output_kind =
-                parse_smelt_item_kind(&raw_recipe.output, blocks, items).unwrap_or_else(|| {
+            let output_kind = parse_smelt_item_kind(&raw_recipe.output, blocks, items)
+                .unwrap_or_else(|| {
                     panic!(
                         "Unknown smelting output '{}' in '{}'",
                         raw_recipe.output,
@@ -303,4 +301,3 @@ impl SmeltingTable {
         self.blaze_powder
     }
 }
-

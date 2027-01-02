@@ -43,7 +43,11 @@ pub fn draw_chat_overlay(ctx: &egui::Context, state: &mut UiState) {
         let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("voxel_chat_log")));
         let font = FontId::monospace(12.5);
         let row_h = 18.0;
-        let base_y = if chat_open { bottom_anchor - 34.0 } else { bottom_anchor };
+        let base_y = if chat_open {
+            bottom_anchor - 34.0
+        } else {
+            bottom_anchor
+        };
 
         for (i, (text, is_cmd, alpha)) in visible_msgs.iter().enumerate() {
             let y = base_y - (i as f32 + 1.0) * row_h;

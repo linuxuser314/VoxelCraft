@@ -76,13 +76,23 @@ pub enum ClientToServer {
 
 pub enum ServerToClient {
     ChunkLoaded(Box<ChunkData>),
-    ColumnLoaded { cx: i32, cz: i32 },
+    ColumnLoaded {
+        cx: i32,
+        cz: i32,
+    },
     ChunkUnloaded(ChunkPos),
-    BlockChanged { pos: [i32; 3], block_id: u8 },
+    BlockChanged {
+        pos: [i32; 3],
+        block_id: u8,
+    },
     DropSpawned(DropSnapshot),
     DropsUpdated(Vec<DropUpdate>),
     DropsRemoved(Vec<u64>),
-    DropPickedUp { id: u64, kind: DropKind, count: u16 },
+    DropPickedUp {
+        id: u64,
+        kind: DropKind,
+        count: u16,
+    },
     GameModeChanged(GameMode),
     InventorySnapshot(InventorySnapshot),
     InventoryDelta {
@@ -100,4 +110,3 @@ pub enum ServerToClient {
     ContainerUpdated(ContainerSnapshot),
     ContainerClosed,
 }
-

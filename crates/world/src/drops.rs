@@ -1,8 +1,7 @@
 use glam::Vec3;
 
 use crate::{
-    BlockRegistry, CHUNK_SIZE, ChunkPos, GameMode, ItemRegistry, VoxelSample, World,
-    is_block_solid,
+    BlockRegistry, CHUNK_SIZE, ChunkPos, GameMode, ItemRegistry, VoxelSample, World, is_block_solid,
 };
 
 pub const DROP_DESPAWN_SECS: f32 = 300.0; // 5 minutes
@@ -401,7 +400,11 @@ impl DropPool {
         for cy in c_min.y..=c_max.y {
             for cz in c_min.z..=c_max.z {
                 for cx in c_min.x..=c_max.x {
-                    let pos = ChunkPos { x: cx, y: cy, z: cz };
+                    let pos = ChunkPos {
+                        x: cx,
+                        y: cy,
+                        z: cz,
+                    };
                     let Some(bucket) = self.by_chunk.get(&pos) else {
                         continue;
                     };
@@ -601,7 +604,8 @@ impl DropPool {
                 new_vel.z *= drag;
             }
 
-            let just_settled = on_ground && !pulled && new_vel.length_squared() < DROP_SLEEP_SPEED_SQ;
+            let just_settled =
+                on_ground && !pulled && new_vel.length_squared() < DROP_SLEEP_SPEED_SQ;
             if just_settled {
                 new_vel = Vec3::ZERO;
             }
@@ -679,7 +683,11 @@ impl DropPool {
         for cy in c_min.y..=c_max.y {
             for cz in c_min.z..=c_max.z {
                 for cx in c_min.x..=c_max.x {
-                    let chunk = ChunkPos { x: cx, y: cy, z: cz };
+                    let chunk = ChunkPos {
+                        x: cx,
+                        y: cy,
+                        z: cz,
+                    };
                     let Some(bucket) = self.by_chunk.get(&chunk) else {
                         continue;
                     };

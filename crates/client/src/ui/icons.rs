@@ -1,4 +1,7 @@
-use egui::{Color32, ColorImage, CornerRadius, Pos2, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions};
+use egui::{
+    Color32, ColorImage, CornerRadius, Pos2, Rect, Stroke, StrokeKind, TextureHandle,
+    TextureOptions,
+};
 use rustc_hash::FxHashMap;
 use std::path::Path;
 use world::{BLOCK_AIR, BlockRegistry, ItemKind, ItemRegistry, TextureSpec};
@@ -113,7 +116,10 @@ impl UiIcons {
                     painter.rect_stroke(
                         rect,
                         CornerRadius::ZERO,
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(18, 18, 22, alpha / 2)),
+                        Stroke::new(
+                            1.0_f32,
+                            Color32::from_rgba_unmultiplied(18, 18, 22, alpha / 2),
+                        ),
                         StrokeKind::Inside,
                     );
                 } else {

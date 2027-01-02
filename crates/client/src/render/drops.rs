@@ -2,9 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use rustc_hash::FxHashMap;
 use wgpu::util::DeviceExt;
-use world::{
-    BlockRegistry, DropKind, DropPool, DropSnapshot, DropUpdate, Face, ItemRegistry,
-};
+use world::{BlockRegistry, DropKind, DropPool, DropSnapshot, DropUpdate, Face, ItemRegistry};
 
 use super::camera::{Camera, Frustum};
 use super::textures::ItemTextures;

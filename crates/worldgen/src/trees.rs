@@ -64,10 +64,7 @@ impl TreeInstance {
 
     #[inline]
     pub(super) fn is_log(block_id: u8) -> bool {
-        matches!(
-            block_id,
-            BLOCK_OAK_LOG | BLOCK_BIRCH_LOG | BLOCK_SPRUCE_LOG
-        )
+        matches!(block_id, BLOCK_OAK_LOG | BLOCK_BIRCH_LOG | BLOCK_SPRUCE_LOG)
     }
 
     /// Returns `Some(block_id)` if `(world_x, world_y, world_z)` belongs to this tree.
@@ -205,9 +202,7 @@ pub(super) fn tree_in_cell(gx: i32, gz: i32, seed: u32) -> Option<TreeInstance> 
     }
 
     let col00 = sample_column(ax, az, seed);
-    if col00.height < SEA_LEVEL + 1
-        || col00.surface != SurfaceKind::Grass
-        || col00.ravine.is_some()
+    if col00.height < SEA_LEVEL + 1 || col00.surface != SurfaceKind::Grass || col00.ravine.is_some()
     {
         return None;
     }
@@ -272,7 +267,13 @@ pub(super) fn tree_in_cell(gx: i32, gz: i32, seed: u32) -> Option<TreeInstance> 
             return None;
         }
         let trunk_h = 14 + (((h >> 24) % 6) as i32); // 14..=19
-        Some(TreeInstance::new(TreeKind::Spruce2x2, ax, min_h, az, trunk_h))
+        Some(TreeInstance::new(
+            TreeKind::Spruce2x2,
+            ax,
+            min_h,
+            az,
+            trunk_h,
+        ))
     } else {
         let trunk_h = match kind {
             TreeKind::Oak => 4 + (((h >> 24) % 3) as i32),
@@ -283,4 +284,3 @@ pub(super) fn tree_in_cell(gx: i32, gz: i32, seed: u32) -> Option<TreeInstance> 
         Some(TreeInstance::new(kind, ax, col00.height, az, trunk_h))
     }
 }
-

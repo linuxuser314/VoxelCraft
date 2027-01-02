@@ -86,8 +86,8 @@ pub(super) fn begin_drag_frame(
     state: &mut UiState,
     shift_down: bool,
 ) -> DragFrameContext {
-    let (pointer_pos, primary_pressed, secondary_pressed, primary_down, secondary_down) =
-        ctx.input(|i| {
+    let (pointer_pos, primary_pressed, secondary_pressed, primary_down, secondary_down) = ctx
+        .input(|i| {
             (
                 i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()),
                 i.pointer.primary_pressed(),
@@ -166,10 +166,10 @@ pub(super) fn update_drag_for_slot(
         return;
     };
     if let ContainerSlot::Container(idx) = target {
-        let allowed = state
-            .container
-            .as_ref()
-            .is_some_and(|c| c.kind.can_accept_in_slot(idx as usize, cur.kind, &state.smelting));
+        let allowed = state.container.as_ref().is_some_and(|c| {
+            c.kind
+                .can_accept_in_slot(idx as usize, cur.kind, &state.smelting)
+        });
         if !allowed {
             return;
         }
@@ -277,10 +277,8 @@ pub(super) fn finish_container_overlay(
         let display_count = drag_ctx.preview_cursor_count.unwrap_or(cursor_stack.count);
         if display_count > 0 {
             if let Some(pointer_pos) = ctx.input(|i| i.pointer.hover_pos()) {
-                let painter = ctx.layer_painter(LayerId::new(
-                    Order::Tooltip,
-                    Id::new("voxel_cursor_stack"),
-                ));
+                let painter =
+                    ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voxel_cursor_stack")));
                 let rect = Rect::from_center_size(pointer_pos, Vec2::splat(38.0));
                 draw_slot_stack(
                     &painter,

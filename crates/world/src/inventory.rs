@@ -867,8 +867,12 @@ impl PickupReceiver for InventoryPickupAdapter<'_> {
         match kind {
             // WHY: XP is always collected even without an active XP bar UI.
             DropKind::Xp => true,
-            DropKind::Block(id) => self.inventory.can_accept_kind(ItemKind::Block(id), self.items),
-            DropKind::Item(id) => self.inventory.can_accept_kind(ItemKind::Item(id), self.items),
+            DropKind::Block(id) => self
+                .inventory
+                .can_accept_kind(ItemKind::Block(id), self.items),
+            DropKind::Item(id) => self
+                .inventory
+                .can_accept_kind(ItemKind::Item(id), self.items),
         }
     }
 
@@ -883,8 +887,7 @@ impl PickupReceiver for InventoryPickupAdapter<'_> {
                 let Some(item_kind) = ItemKind::from_drop_kind(kind) else {
                     return count;
                 };
-                let (leftover, deltas) =
-                    self.inventory.insert_stack(item_kind, count, self.items);
+                let (leftover, deltas) = self.inventory.insert_stack(item_kind, count, self.items);
                 if !deltas.is_empty() {
                     self.deltas.extend(deltas);
                     self.changed = true;

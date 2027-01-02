@@ -246,4 +246,3 @@ fn linear_to_srgb(l: f32) -> u8 {
     };
     (s * 255.0).round().clamp(0.0, 255.0) as u8
 }
-

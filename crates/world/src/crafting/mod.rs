@@ -420,7 +420,8 @@ impl CraftingGrid {
         let craft_len = self.slot_count();
 
         // Deduplicate & validate targets in drag order (capped at total unique container slots).
-        let mut valid: Vec<ContainerSlot> = Vec::with_capacity(targets.len().min(INVENTORY_SLOTS + MAX_CRAFTING_SLOTS));
+        let mut valid: Vec<ContainerSlot> =
+            Vec::with_capacity(targets.len().min(INVENTORY_SLOTS + MAX_CRAFTING_SLOTS));
         for &target in targets {
             if valid.contains(&target) {
                 continue;
@@ -641,4 +642,3 @@ pub fn dedup_slot_deltas(inventory: &PlayerInventory, deltas: Vec<SlotDelta>) ->
     }
     out
 }
-

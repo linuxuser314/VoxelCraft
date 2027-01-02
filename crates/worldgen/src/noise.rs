@@ -134,4 +134,3 @@ pub(super) fn ridged_2d(x: i32, z: i32, base_freq: f32, octaves: u32, seed: u32)
 
     sum / norm
 }
-

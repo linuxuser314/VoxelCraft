@@ -200,9 +200,7 @@ impl Renderer {
         let adapter_name = adapter_info.name;
         let backend_name = format!("{:?}", adapter_info.backend);
 
-        let timestamps_supported = adapter
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY);
+        let timestamps_supported = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let required_features = if timestamps_supported {
             wgpu::Features::TIMESTAMP_QUERY
         } else {
@@ -434,23 +432,51 @@ impl Renderer {
         let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
         let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
 
-        self.dirty_chunks.insert(ChunkPos { x: cx, y: cy, z: cz });
+        self.dirty_chunks.insert(ChunkPos {
+            x: cx,
+            y: cy,
+            z: cz,
+        });
 
         let max = CHUNK_SIZE - 1;
         if lx == 0 {
-            self.mark_dirty_if_loaded(ChunkPos { x: cx - 1, y: cy, z: cz });
+            self.mark_dirty_if_loaded(ChunkPos {
+                x: cx - 1,
+                y: cy,
+                z: cz,
+            });
         } else if lx == max {
-            self.mark_dirty_if_loaded(ChunkPos { x: cx + 1, y: cy, z: cz });
+            self.mark_dirty_if_loaded(ChunkPos {
+                x: cx + 1,
+                y: cy,
+                z: cz,
+            });
         }
         if ly == 0 {
-            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy - 1, z: cz });
+            self.mark_dirty_if_loaded(ChunkPos {
+                x: cx,
+                y: cy - 1,
+                z: cz,
+            });
         } else if ly == max {
-            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy + 1, z: cz });
+            self.mark_dirty_if_loaded(ChunkPos {
+                x: cx,
+                y: cy + 1,
+                z: cz,
+            });
         }
         if lz == 0 {
-            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy, z: cz - 1 });
+            self.mark_dirty_if_loaded(ChunkPos {
+                x: cx,
+                y: cy,
+                z: cz - 1,
+            });
         } else if lz == max {
-            self.mark_dirty_if_loaded(ChunkPos { x: cx, y: cy, z: cz + 1 });
+            self.mark_dirty_if_loaded(ChunkPos {
+                x: cx,
+                y: cy,
+                z: cz + 1,
+            });
         }
     }
 
@@ -511,12 +537,30 @@ impl Renderer {
             .filter_map(|&pos| {
                 let chunk = world.get_chunk(pos)?;
                 let neighbors = [
-                    world.get_chunk(ChunkPos { x: pos.x + 1, ..pos }),
-                    world.get_chunk(ChunkPos { x: pos.x - 1, ..pos }),
-                    world.get_chunk(ChunkPos { y: pos.y + 1, ..pos }),
-                    world.get_chunk(ChunkPos { y: pos.y - 1, ..pos }),
-                    world.get_chunk(ChunkPos { z: pos.z + 1, ..pos }),
-                    world.get_chunk(ChunkPos { z: pos.z - 1, ..pos }),
+                    world.get_chunk(ChunkPos {
+                        x: pos.x + 1,
+                        ..pos
+                    }),
+                    world.get_chunk(ChunkPos {
+                        x: pos.x - 1,
+                        ..pos
+                    }),
+                    world.get_chunk(ChunkPos {
+                        y: pos.y + 1,
+                        ..pos
+                    }),
+                    world.get_chunk(ChunkPos {
+                        y: pos.y - 1,
+                        ..pos
+                    }),
+                    world.get_chunk(ChunkPos {
+                        z: pos.z + 1,
+                        ..pos
+                    }),
+                    world.get_chunk(ChunkPos {
+                        z: pos.z - 1,
+                        ..pos
+                    }),
                 ];
                 Some((pos, mesh_chunk(chunk, neighbors, registry)))
             })
@@ -580,7 +624,8 @@ impl Renderer {
             self.config.width = new_size.width;
             self.config.height = new_size.height;
             self.surface.configure(&self.device, &self.config);
-            self.depth_view = create_depth_view(&self.device, self.config.width, self.config.height);
+            self.depth_view =
+                create_depth_view(&self.device, self.config.width, self.config.height);
             self.camera.aspect = self.config.width as f32 / self.config.height as f32;
         }
     }
@@ -663,11 +708,13 @@ impl Renderer {
         // Pass 1: 3D voxel world (opaque -> cutout -> back-to-front translucent -> target outline)
         {
             let timestamp_writes = if record_timestamps {
-                self.gpu_timer.as_ref().map(|t| wgpu::RenderPassTimestampWrites {
-                    query_set: &t.query_set,
-                    beginning_of_pass_write_index: Some(0),
-                    end_of_pass_write_index: Some(1),
-                })
+                self.gpu_timer
+                    .as_ref()
+                    .map(|t| wgpu::RenderPassTimestampWrites {
+                        query_set: &t.query_set,
+                        beginning_of_pass_write_index: Some(0),
+                        end_of_pass_write_index: Some(1),
+                    })
             } else {
                 None
             };
@@ -757,7 +804,13 @@ impl Renderer {
         if record_timestamps {
             if let Some(timer) = self.gpu_timer.as_ref() {
                 encoder.resolve_query_set(&timer.query_set, 0..2, &timer.resolve_buffer, 0);
-                encoder.copy_buffer_to_buffer(&timer.resolve_buffer, 0, &timer.readback_buffer, 0, 16);
+                encoder.copy_buffer_to_buffer(
+                    &timer.resolve_buffer,
+                    0,
+                    &timer.readback_buffer,
+                    0,
+                    16,
+                );
             }
         }
 
@@ -833,33 +886,61 @@ fn unit_cube_wireframe_vertices(eps: f32) -> [[f32; 3]; 24] {
     let b = 1.0 + eps;
     [
         // Bottom loop
-        [a, a, a], [b, a, a],
-        [b, a, a], [b, a, b],
-        [b, a, b], [a, a, b],
-        [a, a, b], [a, a, a],
+        [a, a, a],
+        [b, a, a],
+        [b, a, a],
+        [b, a, b],
+        [b, a, b],
+        [a, a, b],
+        [a, a, b],
+        [a, a, a],
         // Top loop
-        [a, b, a], [b, b, a],
-        [b, b, a], [b, b, b],
-        [b, b, b], [a, b, b],
-        [a, b, b], [a, b, a],
+        [a, b, a],
+        [b, b, a],
+        [b, b, a],
+        [b, b, b],
+        [b, b, b],
+        [a, b, b],
+        [a, b, b],
+        [a, b, a],
         // Vertical pillars
-        [a, a, a], [a, b, a],
-        [b, a, a], [b, b, a],
-        [b, a, b], [b, b, b],
-        [a, a, b], [a, b, b],
+        [a, a, a],
+        [a, b, a],
+        [b, a, a],
+        [b, b, a],
+        [b, a, b],
+        [b, b, b],
+        [a, a, b],
+        [a, b, b],
     ]
 }
 
 #[inline]
 fn neighbor_positions(pos: ChunkPos) -> [ChunkPos; 6] {
     [
-        ChunkPos { x: pos.x + 1, ..pos },
-        ChunkPos { x: pos.x - 1, ..pos },
-        ChunkPos { y: pos.y + 1, ..pos },
-        ChunkPos { y: pos.y - 1, ..pos },
-        ChunkPos { z: pos.z + 1, ..pos },
-        ChunkPos { z: pos.z - 1, ..pos },
+        ChunkPos {
+            x: pos.x + 1,
+            ..pos
+        },
+        ChunkPos {
+            x: pos.x - 1,
+            ..pos
+        },
+        ChunkPos {
+            y: pos.y + 1,
+            ..pos
+        },
+        ChunkPos {
+            y: pos.y - 1,
+            ..pos
+        },
+        ChunkPos {
+            z: pos.z + 1,
+            ..pos
+        },
+        ChunkPos {
+            z: pos.z - 1,
+            ..pos
+        },
     ]
 }
-
-

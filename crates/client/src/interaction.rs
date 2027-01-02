@@ -290,8 +290,7 @@ impl BlockInteractor {
         let want_right = self.right_held || right_pressed;
         if want_right {
             if let Some(hit) = self.current_target {
-                let interactable =
-                    registry.get(hit.block_id).interact != BlockInteraction::None;
+                let interactable = registry.get(hit.block_id).interact != BlockInteraction::None;
                 if interactable && !sneaking {
                     // WHY: Only fire on initial press so holding RMB doesn't spam open requests.
                     if right_pressed {

@@ -548,7 +548,7 @@ impl UiOverlay {
                     || matches!(
                         event,
                         WindowEvent::ModifiersChanged(_)
-                            | WindowEvent::ScaleFactorChanged{ .. }
+                            | WindowEvent::ScaleFactorChanged { .. }
                             | WindowEvent::Resized(_)
                     )
                 {
@@ -640,13 +640,9 @@ impl UiOverlay {
             egui.renderer.update_texture(device, queue, *id, delta);
         }
 
-        let extra_cmds = egui.renderer.update_buffers(
-            device,
-            queue,
-            encoder,
-            &paint_jobs,
-            &screen_descriptor,
-        );
+        let extra_cmds =
+            egui.renderer
+                .update_buffers(device, queue, encoder, &paint_jobs, &screen_descriptor);
 
         {
             let mut pass = encoder

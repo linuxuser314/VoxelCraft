@@ -387,14 +387,10 @@ impl ApplicationHandler for App {
                                 });
                             }
                             InteractionAction::InteractBlock { pos } => {
-                                let _ =
-                                    self.server.tx.send(ClientToServer::InteractBlock { pos });
+                                let _ = self.server.tx.send(ClientToServer::InteractBlock { pos });
                             }
                             InteractionAction::PickBlock { block_id } => {
-                                let _ = self
-                                    .server
-                                    .tx
-                                    .send(ClientToServer::PickBlock { block_id });
+                                let _ = self.server.tx.send(ClientToServer::PickBlock { block_id });
                             }
                         }
                     }

@@ -38,7 +38,9 @@ pub fn draw_debug_overlay(ctx: &egui::Context, state: &UiState, m: &DebugMetrics
     };
 
     let target_line = match &m.target_block {
-        Some(([tx, ty, tz], id, name)) => format!("Target: {} {} {}  ({} #{})", tx, ty, tz, name, id),
+        Some(([tx, ty, tz], id, name)) => {
+            format!("Target: {} {} {}  ({} #{})", tx, ty, tz, name, id)
+        }
         None => "Target: none".to_owned(),
     };
 

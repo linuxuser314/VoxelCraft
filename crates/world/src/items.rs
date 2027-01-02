@@ -74,7 +74,11 @@ impl ItemRegistry {
         let mut tiles = FxHashMap::default();
 
         for (idx, def) in parsed.items.iter().enumerate() {
-            assert!(def.id != 0, "Item '{}' cannot use id 0 (reserved)", def.name);
+            assert!(
+                def.id != 0,
+                "Item '{}' cannot use id 0 (reserved)",
+                def.name
+            );
             assert!(
                 by_id.insert(def.id, idx).is_none(),
                 "Duplicate item id {} in '{}'",

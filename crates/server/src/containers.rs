@@ -119,8 +119,7 @@ impl ServerState {
             return;
         };
         if let OpenContainer::Transient { mut data, .. } = open {
-            let (overflow, deltas, _) =
-                data.clear_into_inventory(&mut self.inventory, &self.items);
+            let (overflow, deltas, _) = data.clear_into_inventory(&mut self.inventory, &self.items);
             for (kind, count) in overflow {
                 self.spawn_player_throw(kind, count, tx);
             }
@@ -452,4 +451,3 @@ impl ServerState {
         }
     }
 }
-

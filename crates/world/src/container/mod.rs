@@ -474,4 +474,3 @@ impl ContainerData {
         self.furnace.tick_one(&mut self.slots, smelting, items)
     }
 }
-

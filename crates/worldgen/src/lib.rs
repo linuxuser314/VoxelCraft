@@ -146,7 +146,11 @@ pub fn generate_column(cx: i32, cz: i32, seed: u32) -> Vec<(ChunkPos, Option<Chu
 
     let mut out = Vec::with_capacity(WORLD_HEIGHT_CHUNKS as usize);
     for cy in 0..WORLD_HEIGHT_CHUNKS {
-        let pos = ChunkPos { x: cx, y: cy, z: cz };
+        let pos = ChunkPos {
+            x: cx,
+            y: cy,
+            z: cz,
+        };
         let base_y = cy * CHUNK_SIZE as i32;
         if column_top <= base_y {
             out.push((pos, None));
@@ -245,4 +249,3 @@ pub fn generate_columns_parallel(columns: &[(i32, i32)], seed: u32) -> Vec<Gener
         .map(|&(cx, cz)| ((cx, cz), generate_column(cx, cz, seed)))
         .collect()
 }
-

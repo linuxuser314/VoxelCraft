@@ -8,13 +8,10 @@ pub const DIRT_RGB: Rgb = Rgb(134, 96, 67);
 pub fn generate(filename: &str) -> Option<Canvas> {
     if let Some(stem) = filename.strip_suffix("_ore.png") {
         if let Some(ore) = stem.strip_prefix("deepslate_") {
-            return ore_spec(ore).map(|(c, hi, seed)| {
-                overlay_ore(&deepslate_side(10), c, hi, 200 + seed)
-            });
+            return ore_spec(ore)
+                .map(|(c, hi, seed)| overlay_ore(&deepslate_side(10), c, hi, 200 + seed));
         }
-        return ore_spec(stem).map(|(c, hi, seed)| {
-            overlay_ore(&stone_base(), c, hi, 100 + seed)
-        });
+        return ore_spec(stem).map(|(c, hi, seed)| overlay_ore(&stone_base(), c, hi, 100 + seed));
     }
 
     let canvas = match filename {
@@ -249,11 +246,7 @@ fn deepslate_side(seed: u64) -> Canvas {
                 c.shade(x, y, -12);
             } else if rng.chance(3, 20) {
                 let p = c.get(x, y);
-                c.set(
-                    x,
-                    y,
-                    Rgb(p.0, p.1, p.2).shift_rgb(8, 8, 10).opaque(),
-                );
+                c.set(x, y, Rgb(p.0, p.1, p.2).shift_rgb(8, 8, 10).opaque());
             }
         }
     }
@@ -293,7 +286,16 @@ fn glass() -> Canvas {
     let border = Rgb(206, 236, 246).opaque();
     let glint = Rgb(238, 252, 255).opaque();
     c.stroke_rect(0, 0, SIZE, SIZE, border);
-    for &(x, y) in &[(2, 2), (3, 2), (2, 3), (4, 2), (3, 3), (2, 4), (11, 12), (12, 11)] {
+    for &(x, y) in &[
+        (2, 2),
+        (3, 2),
+        (2, 3),
+        (4, 2),
+        (3, 3),
+        (2, 4),
+        (11, 12),
+        (12, 11),
+    ] {
         c.set(x, y, glint);
     }
     c

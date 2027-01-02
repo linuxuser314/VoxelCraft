@@ -179,4 +179,3 @@ pub fn mesh_chunk(
         translucent,
     }
 }
-

@@ -343,4 +343,3 @@ pub(super) fn base_terrain_block(
     let deepslate = is_deepslate_layer(world_x, world_y, world_z, seed);
     rock_or_ore(world_x, world_y, world_z, deepslate, seed)
 }
-

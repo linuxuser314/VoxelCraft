@@ -13,10 +13,9 @@ use std::time::{Duration, Instant};
 use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockRegistry, ChunkPos, ContainerData,
     CraftingGrid, CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind,
-    DropPool, DropTable, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, ItemKind,
-    ItemRegistry, PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry, SMELTING_JSON_PATH,
-    SlotDelta, SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World,
-    is_block_solid,
+    DropPool, DropTable, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, ItemKind, ItemRegistry,
+    PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry, SMELTING_JSON_PATH, SlotDelta,
+    SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -135,12 +134,7 @@ impl ServerState {
         }
     }
 
-    fn spawn_player_throw(
-        &mut self,
-        kind: ItemKind,
-        count: u8,
-        tx: &Sender<ServerToClient>,
-    ) {
+    fn spawn_player_throw(&mut self, kind: ItemKind, count: u8, tx: &Sender<ServerToClient>) {
         if count == 0 {
             return;
         }
@@ -455,18 +449,14 @@ impl ServerState {
     }
 
     fn handle_pick_block(&mut self, block_id: u8, tx: &Sender<ServerToClient>) {
-        let (changed, deltas, selected_changed) = self.inventory.pick_block(
-            block_id,
-            self.player_game_mode,
-            &self.registry,
-            &self.items,
-        );
+        let (changed, deltas, selected_changed) =
+            self.inventory
+                .pick_block(block_id, self.player_game_mode, &self.registry, &self.items);
         if changed {
             let selected = selected_changed.then_some(self.inventory.selected_hotbar());
             self.send_inventory_delta(deltas, selected, tx);
         }
     }
-
 }
 
 fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToClient>) {
@@ -501,7 +491,9 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
 
     // Push authoritative initial game mode & inventory snapshot immediately on session start.
     let _ = tx.send(ServerToClient::GameModeChanged(state.player_game_mode));
-    let _ = tx.send(ServerToClient::InventorySnapshot(state.inventory.snapshot()));
+    let _ = tx.send(ServerToClient::InventorySnapshot(
+        state.inventory.snapshot(),
+    ));
 
     let mut loaded_columns: FxHashSet<(i32, i32)> = FxHashSet::default();
     let mut next_tick = Instant::now() + SERVER_TICK_DURATION;
@@ -573,7 +565,11 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         for (cx, cz) in to_unload {
             loaded_columns.remove(&(cx, cz));
             for cy in 0..WORLD_HEIGHT_CHUNKS {
-                let pos = ChunkPos { x: cx, y: cy, z: cz };
+                let pos = ChunkPos {
+                    x: cx,
+                    y: cy,
+                    z: cz,
+                };
                 state.world.unload_chunk(pos);
                 unloaded_drop_ids.extend(state.drops.unload_chunk(pos));
                 if tx.send(ServerToClient::ChunkUnloaded(pos)).is_err() {

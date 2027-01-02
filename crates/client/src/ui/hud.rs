@@ -1,4 +1,6 @@
-use egui::{Align2, Color32, CornerRadius, FontId, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Vec2,
+};
 use world::{
     BLOCK_BEDROCK, BLOCK_BIRCH_LEAVES, BLOCK_BIRCH_LOG, BLOCK_BIRCH_PLANKS, BLOCK_BRICK,
     BLOCK_COAL_ORE, BLOCK_COPPER_ORE, BLOCK_CRAFTING_TABLE, BLOCK_DEEPSLATE,
@@ -54,7 +56,10 @@ pub fn draw_hud(
     show_crosshair: bool,
 ) {
     let screen = ctx.screen_rect();
-    let painter = ctx.layer_painter(LayerId::new(Order::Middle, egui::Id::new("voxel_hud_layer")));
+    let painter = ctx.layer_painter(LayerId::new(
+        Order::Middle,
+        egui::Id::new("voxel_hud_layer"),
+    ));
 
     if show_crosshair {
         draw_crosshair(&painter, screen.center());
@@ -67,12 +72,11 @@ pub fn draw_hud(
     if state.active_screen == super::ActiveScreen::None && !state.cursor_locked {
         let hint_text = "Click world to lock mouse  •  Esc: Pause  •  E: Inventory  •  T / /: Chat  •  F3: Debug";
         let font = FontId::proportional(12.5);
-        let galley = painter.layout_no_wrap(hint_text.to_owned(), font, Color32::from_rgb(240, 240, 240));
+        let galley =
+            painter.layout_no_wrap(hint_text.to_owned(), font, Color32::from_rgb(240, 240, 240));
         let box_size = galley.size() + Vec2::new(20.0, 10.0);
-        let rect = Rect::from_center_size(
-            Pos2::new(screen.center().x, screen.top() + 24.0),
-            box_size,
-        );
+        let rect =
+            Rect::from_center_size(Pos2::new(screen.center().x, screen.top() + 24.0), box_size);
         painter.rect(
             rect,
             CornerRadius::same(3),
@@ -87,9 +91,8 @@ pub fn draw_hud(
         );
     }
 
-    let hotbar_w = HOTBAR_SLOTS as f32 * SLOT_SIZE
-        + (HOTBAR_SLOTS - 1) as f32 * SLOT_GAP
-        + HOTBAR_PAD * 2.0;
+    let hotbar_w =
+        HOTBAR_SLOTS as f32 * SLOT_SIZE + (HOTBAR_SLOTS - 1) as f32 * SLOT_GAP + HOTBAR_PAD * 2.0;
     let hotbar_h = SLOT_SIZE + HOTBAR_PAD * 2.0;
     let hotbar_rect = Rect::from_min_size(
         Pos2::new(
@@ -116,7 +119,10 @@ pub fn draw_hud(
             }
         }
         GameMode::Spectator => {
-            let label = format!("Spectator Speed: {:.1} b/s  (Scroll or 1-9)", metrics.spectator_speed);
+            let label = format!(
+                "Spectator Speed: {:.1} b/s  (Scroll or 1-9)",
+                metrics.spectator_speed
+            );
             draw_shadowed_text(
                 &painter,
                 Pos2::new(hotbar_rect.center().x, hotbar_rect.top() - 12.0),
@@ -193,7 +199,11 @@ fn draw_mining_bar(painter: &egui::Painter, center: Pos2, progress: f32) {
 fn draw_hotbar(painter: &egui::Painter, bar: Rect, state: &UiState) {
     let active_slot = state.inventory.selected_hotbar();
     let mode = state.game_mode;
-    let alpha = if mode == GameMode::Spectator { 140 } else { 215 };
+    let alpha = if mode == GameMode::Spectator {
+        140
+    } else {
+        215
+    };
 
     // Outer dark stone frame
     painter.rect_filled(
@@ -237,11 +247,17 @@ fn draw_hotbar(painter: &egui::Painter, bar: Rect, state: &UiState) {
         // Subtle light bottom/right rim
         painter.line_segment(
             [slot_rect.left_bottom(), slot_rect.right_bottom()],
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(138, 138, 146, alpha)),
+            Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(138, 138, 146, alpha),
+            ),
         );
         painter.line_segment(
             [slot_rect.right_top(), slot_rect.right_bottom()],
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(138, 138, 146, alpha)),
+            Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(138, 138, 146, alpha),
+            ),
         );
 
         if let Some(stack) = state.inventory.slot(idx as usize) {
@@ -304,12 +320,7 @@ pub(super) fn draw_slot_stack(
 }
 
 /// Paints a compact beveled 2D color swatch for a block ID inside a hotbar/inventory slot.
-pub(super) fn draw_block_swatch(
-    painter: &egui::Painter,
-    rect: Rect,
-    block_id: u8,
-    alpha: u8,
-) {
+pub(super) fn draw_block_swatch(painter: &egui::Painter, rect: Rect, block_id: u8, alpha: u8) {
     let (top, side) = block_swatch_colors(block_id);
     let top_c = Color32::from_rgba_unmultiplied(top[0], top[1], top[2], alpha);
     let side_c = Color32::from_rgba_unmultiplied(side[0], side[1], side[2], alpha);
@@ -386,7 +397,11 @@ fn draw_survival_bars(painter: &egui::Painter, hotbar_rect: Rect, state: &UiStat
             Pos2::new(xp_rect.left() + 1.0, xp_rect.top() + 1.0),
             Vec2::new(fill_w, xp_h - 2.0),
         );
-        painter.rect_filled(fill_rect, CornerRadius::ZERO, Color32::from_rgb(122, 226, 62));
+        painter.rect_filled(
+            fill_rect,
+            CornerRadius::ZERO,
+            Color32::from_rgb(122, 226, 62),
+        );
         // Subtle top highlight stripe
         painter.rect_filled(
             Rect::from_min_size(fill_rect.min, Vec2::new(fill_w, 2.0)),
@@ -398,7 +413,10 @@ fn draw_survival_bars(painter: &egui::Painter, hotbar_rect: Rect, state: &UiStat
     for seg in 1..18 {
         let x = xp_rect.left() + xp_rect.width() * (seg as f32 / 18.0);
         painter.line_segment(
-            [Pos2::new(x, xp_rect.top() + 1.0), Pos2::new(x, xp_rect.bottom() - 1.0)],
+            [
+                Pos2::new(x, xp_rect.top() + 1.0),
+                Pos2::new(x, xp_rect.bottom() - 1.0),
+            ],
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(12, 18, 10, 130)),
         );
     }

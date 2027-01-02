@@ -144,7 +144,8 @@ impl TelemetryTracker {
                 if wall_secs > 0.0 {
                     let delta_cpu = (cur_cpu - prev_cpu).max(0.0);
                     let cores_used = (delta_cpu / wall_secs) as f32;
-                    let sys_pct = (cores_used / self.cpu_core_count as f32 * 100.0).clamp(0.0, 100.0);
+                    let sys_pct =
+                        (cores_used / self.cpu_core_count as f32 * 100.0).clamp(0.0, 100.0);
                     self.cpu_cores_used = Some(cores_used);
                     self.cpu_system_pct = Some(sys_pct);
                 }
@@ -285,8 +286,7 @@ fn process_rss_bytes() -> Option<u64> {
     }
 
     let mut info = MachTaskBasicInfo::default();
-    let mut count =
-        (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<u32>()) as u32;
+    let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<u32>()) as u32;
     // SAFETY: `info` matches the macOS `mach_task_basic_info` ABI layout and `count` is in `natural_t` units.
     let kr = unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, &mut info, &mut count) };
     if kr == 0 {

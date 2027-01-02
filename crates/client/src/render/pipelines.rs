@@ -276,4 +276,3 @@ pub(super) fn create_depth_view(
     });
     tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
-

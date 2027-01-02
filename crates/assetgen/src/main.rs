@@ -189,10 +189,9 @@ pub fn emit_png(
 
 /// Deterministic fallback tile used only for JSON entries that lack a bespoke generator.
 fn fallback_tile(label: &str, opaque: bool) -> Canvas {
-    let hash = label
-        .bytes()
-        .enumerate()
-        .fold(0u64, |acc, (i, b)| acc.wrapping_add((i as u64 + 1) * b as u64));
+    let hash = label.bytes().enumerate().fold(0u64, |acc, (i, b)| {
+        acc.wrapping_add((i as u64 + 1) * b as u64)
+    });
     let base = Rgb(
         80 + ((hash.wrapping_mul(37)) % 150) as u8,
         80 + ((hash.wrapping_mul(73)) % 150) as u8,
@@ -209,14 +208,14 @@ fn fallback_tile(label: &str, opaque: bool) -> Canvas {
     let margin = if opaque { 0 } else { 2 };
     for y in margin..(SIZE - margin) {
         for x in margin..(SIZE - margin) {
-            let color = if x == margin || x == SIZE - 1 - margin || y == margin || y == SIZE - 1 - margin
-            {
-                border.opaque()
-            } else if (x + y) % 5 == 0 {
-                accent.opaque()
-            } else {
-                base.opaque()
-            };
+            let color =
+                if x == margin || x == SIZE - 1 - margin || y == margin || y == SIZE - 1 - margin {
+                    border.opaque()
+                } else if (x + y) % 5 == 0 {
+                    accent.opaque()
+                } else {
+                    base.opaque()
+                };
             c.set(x, y, color);
         }
     }

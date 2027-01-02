@@ -301,7 +301,10 @@ fn drag_distribute_single_each_conserves_items_and_skips_ineligible() {
     );
     assert!(res.crafting_changed && res.inventory_changed);
     // Stone slot untouched; slot 1 topped to 64; 2 crafting slots got 1 each; 1 left on cursor.
-    assert_eq!(inv.slot(0).map(|s| s.kind), Some(ItemKind::Block(BLOCK_STONE)));
+    assert_eq!(
+        inv.slot(0).map(|s| s.kind),
+        Some(ItemKind::Block(BLOCK_STONE))
+    );
     assert_eq!(inv.slot(1).map(|s| s.count), Some(64));
     assert_eq!(grid.slot(0).map(|s| s.count), Some(1));
     assert_eq!(grid.slot(1).map(|s| s.count), Some(1));
@@ -313,8 +316,7 @@ fn assets_recipes_json_loads_and_matches_core_progression() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let blocks = BlockRegistry::load_from_file(root.join(crate::BLOCKS_JSON_PATH));
     let items = ItemRegistry::load_from_file(root.join(crate::ITEMS_JSON_PATH));
-    let recipes =
-        RecipeRegistry::load_from_file(root.join(RECIPES_JSON_PATH), &blocks, &items);
+    let recipes = RecipeRegistry::load_from_file(root.join(RECIPES_JSON_PATH), &blocks, &items);
 
     let stick = ItemKind::Item(items.id_by_name("stick").unwrap());
     let iron_ingot = ItemKind::Item(items.id_by_name("iron_ingot").unwrap());
@@ -326,9 +328,15 @@ fn assets_recipes_json_loads_and_matches_core_progression() {
 
     // 3x3 iron pickaxe
     let pick_grid = [
-        s(iron_ingot), s(iron_ingot), s(iron_ingot),
-        None,          s(stick),      None,
-        None,          s(stick),      None,
+        s(iron_ingot),
+        s(iron_ingot),
+        s(iron_ingot),
+        None,
+        s(stick),
+        None,
+        None,
+        s(stick),
+        None,
     ];
     assert_eq!(
         recipes.match_grid(3, 3, &pick_grid).map(|r| r.output.kind),
@@ -337,24 +345,39 @@ fn assets_recipes_json_loads_and_matches_core_progression() {
 
     // 3x2 iron helmet inside 3x3
     let helmet_grid = [
-        s(iron_ingot), s(iron_ingot), s(iron_ingot),
-        s(iron_ingot), None,          s(iron_ingot),
-        None,          None,          None,
+        s(iron_ingot),
+        s(iron_ingot),
+        s(iron_ingot),
+        s(iron_ingot),
+        None,
+        s(iron_ingot),
+        None,
+        None,
+        None,
     ];
     assert_eq!(
-        recipes.match_grid(3, 3, &helmet_grid).map(|r| r.output.kind),
+        recipes
+            .match_grid(3, 3, &helmet_grid)
+            .map(|r| r.output.kind),
         Some(iron_helmet)
     );
 
     // 3x3 cobblestone ring -> furnace
     let furnace_grid = [
-        s(cobble), s(cobble), s(cobble),
-        s(cobble), None,      s(cobble),
-        s(cobble), s(cobble), s(cobble),
+        s(cobble),
+        s(cobble),
+        s(cobble),
+        s(cobble),
+        None,
+        s(cobble),
+        s(cobble),
+        s(cobble),
+        s(cobble),
     ];
     assert_eq!(
-        recipes.match_grid(3, 3, &furnace_grid).map(|r| r.output.kind),
+        recipes
+            .match_grid(3, 3, &furnace_grid)
+            .map(|r| r.output.kind),
         Some(furnace)
     );
 }
-

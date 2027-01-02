@@ -329,11 +329,7 @@ fn match_shapeless_bt(
     false
 }
 
-fn parse_item_kind(
-    spec: &str,
-    blocks: &BlockRegistry,
-    items: &ItemRegistry,
-) -> Option<ItemKind> {
+fn parse_item_kind(spec: &str, blocks: &BlockRegistry, items: &ItemRegistry) -> Option<ItemKind> {
     let (prefix, name) = spec.split_once(':')?;
     match prefix {
         "block" => {
@@ -487,4 +483,3 @@ fn parse_shaped_pattern(
         mirror,
     }
 }
-

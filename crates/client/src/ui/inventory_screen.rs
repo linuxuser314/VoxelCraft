@@ -2,9 +2,7 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Id, Margin, Order, Pos2, RichText, Stroke, StrokeKind,
     Vec2,
 };
-use world::{
-    ContainerSlot, CreativeCatalogAction, GameMode, ItemKind, SlotClickAction, SlotStack,
-};
+use world::{ContainerSlot, CreativeCatalogAction, GameMode, ItemKind, SlotClickAction, SlotStack};
 
 use super::overlays::{
     DragFrameContext, OverlayActions, begin_drag_frame, draw_modal_backdrop,
@@ -44,9 +42,8 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &mut UiState) -> Overl
                 let gap = 3.0;
                 let inv_w = 9.0 * slot_px + 8.0 * gap;
                 let catalog_cols = 7usize;
-                let catalog_w = catalog_cols as f32 * slot_px
-                    + (catalog_cols - 1) as f32 * gap
-                    + 18.0;
+                let catalog_w =
+                    catalog_cols as f32 * slot_px + (catalog_cols - 1) as f32 * gap + 18.0;
                 let divider_w = 22.0;
 
                 // WHY: Bound panel width explicitly so egui's Area + ScrollArea + right_to_left
@@ -251,7 +248,13 @@ pub fn draw_inventory_overlay(ctx: &egui::Context, state: &mut UiState) -> Overl
             });
         });
 
-    finish_container_overlay(ctx, state, area_resp.response.rect, hovered_tooltip, &drag_ctx);
+    finish_container_overlay(
+        ctx,
+        state,
+        area_resp.response.rect,
+        hovered_tooltip,
+        &drag_ctx,
+    );
     actions
 }
 
@@ -302,9 +305,11 @@ pub fn draw_crafting_table_overlay(ctx: &egui::Context, state: &mut UiState) -> 
                 });
 
                 ui.label(
-                    RichText::new("LMB Drag: Split Even  •  RMB Drag: Place 1  •  Shift: Craft All")
-                        .color(Color32::from_rgb(80, 80, 86))
-                        .size(10.5),
+                    RichText::new(
+                        "LMB Drag: Split Even  •  RMB Drag: Place 1  •  Shift: Craft All",
+                    )
+                    .color(Color32::from_rgb(80, 80, 86))
+                    .size(10.5),
                 );
                 ui.add_space(10.0);
 
@@ -347,7 +352,13 @@ pub fn draw_crafting_table_overlay(ctx: &egui::Context, state: &mut UiState) -> 
             });
         });
 
-    finish_container_overlay(ctx, state, area_resp.response.rect, hovered_tooltip, &drag_ctx);
+    finish_container_overlay(
+        ctx,
+        state,
+        area_resp.response.rect,
+        hovered_tooltip,
+        &drag_ctx,
+    );
     actions
 }
 

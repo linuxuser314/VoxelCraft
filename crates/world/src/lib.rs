@@ -163,7 +163,11 @@ impl World {
         }
 
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
-        let Some(chunk) = self.get_chunk(ChunkPos { x: cx, y: cy, z: cz }) else {
+        let Some(chunk) = self.get_chunk(ChunkPos {
+            x: cx,
+            y: cy,
+            z: cz,
+        }) else {
             return VoxelSample::Loaded(BLOCK_AIR);
         };
 
@@ -189,7 +193,11 @@ impl World {
         }
 
         let cy = wy.div_euclid(CHUNK_SIZE as i32);
-        let pos = ChunkPos { x: cx, y: cy, z: cz };
+        let pos = ChunkPos {
+            x: cx,
+            y: cy,
+            z: cz,
+        };
         let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
         let ly = wy.rem_euclid(CHUNK_SIZE as i32) as usize;
         let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;

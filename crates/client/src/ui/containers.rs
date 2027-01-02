@@ -355,7 +355,13 @@ pub fn draw_container_overlay(ctx: &egui::Context, state: &mut UiState) -> Overl
             });
         });
 
-    finish_container_overlay(ctx, state, area_resp.response.rect, hovered_tooltip, &drag_ctx);
+    finish_container_overlay(
+        ctx,
+        state,
+        area_resp.response.rect,
+        hovered_tooltip,
+        &drag_ctx,
+    );
     actions
 }
 
@@ -504,9 +510,14 @@ fn draw_enchanting_table_body(ui: &mut egui::Ui, ctx: &mut ContainerDrawCtx<'_>)
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for (tier, cost) in [("I", "Lv 1"), ("II", "Lv 2"), ("III", "Lv 3")] {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(204.0, 26.0), egui::Sense::hover());
+                let (rect, _) =
+                    ui.allocate_exact_size(Vec2::new(204.0, 26.0), egui::Sense::hover());
                 let p = ui.painter();
-                p.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(122, 112, 138));
+                p.rect_filled(
+                    rect,
+                    CornerRadius::same(2),
+                    Color32::from_rgb(122, 112, 138),
+                );
                 p.rect_stroke(
                     rect,
                     CornerRadius::same(2),
@@ -536,7 +547,11 @@ fn draw_anvil_body(ui: &mut egui::Ui, ctx: &mut ContainerDrawCtx<'_>) {
     // Non-interactive rename field preview bar
     let (name_rect, _) = ui.allocate_exact_size(Vec2::new(348.0, 24.0), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(name_rect, CornerRadius::same(2), Color32::from_rgb(62, 64, 70));
+    p.rect_filled(
+        name_rect,
+        CornerRadius::same(2),
+        Color32::from_rgb(62, 64, 70),
+    );
     p.rect_stroke(
         name_rect,
         CornerRadius::same(2),
@@ -585,7 +600,8 @@ fn draw_brewing_stand_body(ui: &mut egui::Ui, ctx: &mut ContainerDrawCtx<'_>) {
         ui.vertical(|ui| {
             ctx.draw_slot(ui, BREWING_SLOT_FUEL, SLOT_PX, Some("BLAZE"), false);
             ui.add_space(6.0);
-            let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(SLOT_PX, 8.0), egui::Sense::hover());
+            let (bar_rect, _) =
+                ui.allocate_exact_size(Vec2::new(SLOT_PX, 8.0), egui::Sense::hover());
             let p = ui.painter();
             p.rect_filled(bar_rect, CornerRadius::ZERO, Color32::from_rgb(66, 58, 46));
             p.rect_stroke(
@@ -614,10 +630,31 @@ fn draw_brewing_stand_body(ui: &mut egui::Ui, ctx: &mut ContainerDrawCtx<'_>) {
             let mid_y = pipe_rect.center().y;
             let left_x = pipe_rect.left() + SLOT_PX * 0.5;
             let right_x = pipe_rect.right() - SLOT_PX * 0.5;
-            p.line_segment([Pos2::new(cx, pipe_rect.top()), Pos2::new(cx, pipe_rect.bottom())], pipe_stroke);
-            p.line_segment([Pos2::new(left_x, mid_y), Pos2::new(right_x, mid_y)], pipe_stroke);
-            p.line_segment([Pos2::new(left_x, mid_y), Pos2::new(left_x, pipe_rect.bottom())], pipe_stroke);
-            p.line_segment([Pos2::new(right_x, mid_y), Pos2::new(right_x, pipe_rect.bottom())], pipe_stroke);
+            p.line_segment(
+                [
+                    Pos2::new(cx, pipe_rect.top()),
+                    Pos2::new(cx, pipe_rect.bottom()),
+                ],
+                pipe_stroke,
+            );
+            p.line_segment(
+                [Pos2::new(left_x, mid_y), Pos2::new(right_x, mid_y)],
+                pipe_stroke,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(left_x, mid_y),
+                    Pos2::new(left_x, pipe_rect.bottom()),
+                ],
+                pipe_stroke,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(right_x, mid_y),
+                    Pos2::new(right_x, pipe_rect.bottom()),
+                ],
+                pipe_stroke,
+            );
 
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -658,7 +695,10 @@ fn draw_flame_gauge(ui: &mut egui::Ui, burn_fraction: f32) {
                 Color32::from_rgb(104, 102, 106)
             };
             let cell = Rect::from_min_size(
-                Pos2::new(rect.left() + rx as f32 * pixel, rect.top() + ry as f32 * pixel),
+                Pos2::new(
+                    rect.left() + rx as f32 * pixel,
+                    rect.top() + ry as f32 * pixel,
+                ),
                 Vec2::splat(pixel),
             );
             p.rect_filled(cell, CornerRadius::ZERO, color);
@@ -688,11 +728,13 @@ fn draw_smelt_arrow(ui: &mut egui::Ui, smelt_fraction: f32) {
                 Color32::from_rgb(108, 108, 114)
             };
             let cell = Rect::from_min_size(
-                Pos2::new(rect.left() + rx as f32 * pixel, rect.top() + ry as f32 * pixel),
+                Pos2::new(
+                    rect.left() + rx as f32 * pixel,
+                    rect.top() + ry as f32 * pixel,
+                ),
                 Vec2::splat(pixel),
             );
             p.rect_filled(cell, CornerRadius::ZERO, color);
         }
     }
 }
-

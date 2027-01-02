@@ -17,16 +17,32 @@ pub fn generate(filename: &str) -> Option<Canvas> {
         "oak_log_side.png" => log_side(Rgb(108, 82, 52), Rgb(82, 60, 36), 5),
         "oak_log_top.png" => log_top(Rgb(108, 82, 52), Rgb(178, 142, 92), Rgb(146, 112, 68), 5),
         "birch_log_side.png" => birch_log_side(8),
-        "birch_log_top.png" => log_top(Rgb(214, 210, 200), Rgb(206, 186, 138), Rgb(178, 156, 112), 8),
+        "birch_log_top.png" => log_top(
+            Rgb(214, 210, 200),
+            Rgb(206, 186, 138),
+            Rgb(178, 156, 112),
+            8,
+        ),
         "spruce_log_side.png" => log_side(Rgb(62, 42, 26), Rgb(42, 28, 16), 13),
         "spruce_log_top.png" => log_top(Rgb(62, 42, 26), Rgb(126, 92, 58), Rgb(98, 70, 42), 13),
 
         "stripped_oak_log_side.png" => stripped_log_side(Rgb(178, 142, 90), Rgb(154, 118, 70), 74),
-        "stripped_oak_log_top.png" => log_top(Rgb(162, 126, 78), Rgb(184, 148, 96), Rgb(152, 118, 72), 74),
-        "stripped_birch_log_side.png" => stripped_log_side(Rgb(206, 186, 128), Rgb(184, 164, 108), 75),
-        "stripped_birch_log_top.png" => log_top(Rgb(190, 170, 116), Rgb(212, 194, 142), Rgb(182, 164, 114), 75),
+        "stripped_oak_log_top.png" => {
+            log_top(Rgb(162, 126, 78), Rgb(184, 148, 96), Rgb(152, 118, 72), 74)
+        }
+        "stripped_birch_log_side.png" => {
+            stripped_log_side(Rgb(206, 186, 128), Rgb(184, 164, 108), 75)
+        }
+        "stripped_birch_log_top.png" => log_top(
+            Rgb(190, 170, 116),
+            Rgb(212, 194, 142),
+            Rgb(182, 164, 114),
+            75,
+        ),
         "stripped_spruce_log_side.png" => stripped_log_side(Rgb(126, 92, 56), Rgb(102, 72, 42), 76),
-        "stripped_spruce_log_top.png" => log_top(Rgb(110, 78, 46), Rgb(134, 98, 62), Rgb(104, 74, 44), 76),
+        "stripped_spruce_log_top.png" => {
+            log_top(Rgb(110, 78, 46), Rgb(134, 98, 62), Rgb(104, 74, 44), 76)
+        }
 
         "oak_leaves.png" => leaves(Rgb(62, 132, 42), Rgb(48, 108, 32), 6, 28),
         "birch_leaves.png" => leaves(Rgb(102, 146, 62), Rgb(78, 122, 44), 9, 28),
@@ -147,8 +163,16 @@ fn leaves(rgb_a: Rgb, rgb_b: Rgb, seed: u64, hole_pct: u32) -> Canvas {
 
 fn farmland_top(wet: bool, seed: u64) -> Canvas {
     let mut rng = Rng::new(seed);
-    let base = if wet { Rgb(78, 48, 28) } else { Rgb(136, 98, 62) };
-    let furrow = if wet { Rgb(50, 28, 14) } else { Rgb(100, 68, 40) };
+    let base = if wet {
+        Rgb(78, 48, 28)
+    } else {
+        Rgb(136, 98, 62)
+    };
+    let furrow = if wet {
+        Rgb(50, 28, 14)
+    } else {
+        Rgb(100, 68, 40)
+    };
     let mut c = Canvas::new(base.opaque());
     for y in 0..SIZE {
         let is_furrow = y % 4 == 1;
@@ -178,7 +202,11 @@ fn hay_block_side() -> Canvas {
     // Red twine straps around the bale.
     for &band_y in &[4usize, 11usize] {
         for x in 0..SIZE {
-            let strap = if x % 2 == 0 { Rgb(168, 42, 34) } else { Rgb(142, 32, 26) };
+            let strap = if x % 2 == 0 {
+                Rgb(168, 42, 34)
+            } else {
+                Rgb(142, 32, 26)
+            };
             c.set_rgb(x, band_y, strap);
             c.shade(x, band_y + 1, -18);
         }

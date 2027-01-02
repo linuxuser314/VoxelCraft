@@ -169,4 +169,3 @@ fn can_output_accept(
         }
     }
 }
-

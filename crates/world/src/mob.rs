@@ -238,8 +238,8 @@ pub fn step_mob_body(body: &mut MobBody, input: MobMoveInput, world: &World, dt:
 
     // Spectator / noclip path: free camera-style motion with zero world collision.
     if body.noclip {
-        let dir = Vec3::new(input.wish_dir.x, input.vertical_axis, input.wish_dir.z)
-            .normalize_or_zero();
+        let dir =
+            Vec3::new(input.wish_dir.x, input.vertical_axis, input.wish_dir.z).normalize_or_zero();
         body.vel = dir * input.move_speed;
         body.pos += body.vel * dt;
         body.on_ground = false;

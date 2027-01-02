@@ -301,4 +301,3 @@ pub fn preview_container_drag_distribute(
 
     (remaining, projected)
 }
-

@@ -55,13 +55,8 @@ fn chest_shift_and_drag_conserve_items() {
         }),
     );
 
-    let (moved, res) = chest.quick_insert_from_player(
-        0,
-        &mut inv,
-        GameMode::Survival,
-        &items,
-        &smelting,
-    );
+    let (moved, res) =
+        chest.quick_insert_from_player(0, &mut inv, GameMode::Survival, &items, &smelting);
     assert!(moved && res.container_changed && res.inventory_changed);
     assert_eq!(inv.slot(0), None);
     assert_eq!(chest.slot(0).map(|s| s.count), Some(12));
@@ -112,8 +107,10 @@ fn furnace_smelts_consumes_fuel_and_awards_xp_on_take() {
         }),
     );
 
-    let (m1, _) = furnace.quick_insert_from_player(0, &mut inv, GameMode::Survival, &items, &smelting);
-    let (m2, _) = furnace.quick_insert_from_player(1, &mut inv, GameMode::Survival, &items, &smelting);
+    let (m1, _) =
+        furnace.quick_insert_from_player(0, &mut inv, GameMode::Survival, &items, &smelting);
+    let (m2, _) =
+        furnace.quick_insert_from_player(1, &mut inv, GameMode::Survival, &items, &smelting);
     assert!(m1 && m2);
 
     // Run 400 ticks (2 full smelts at 200 ticks each).
@@ -250,8 +247,7 @@ fn assets_smelting_json_loads_cleanly() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let blocks = BlockRegistry::load_from_file(root.join(crate::BLOCKS_JSON_PATH));
     let items = ItemRegistry::load_from_file(root.join(crate::ITEMS_JSON_PATH));
-    let smelting =
-        SmeltingTable::load_from_file(root.join(SMELTING_JSON_PATH), &blocks, &items);
+    let smelting = SmeltingTable::load_from_file(root.join(SMELTING_JSON_PATH), &blocks, &items);
 
     let raw_iron = ItemKind::Item(items.id_by_name("raw_iron").unwrap());
     let iron_ingot = ItemKind::Item(items.id_by_name("iron_ingot").unwrap());
@@ -260,11 +256,16 @@ fn assets_smelting_json_loads_cleanly() {
     let oak_log = ItemKind::Block(blocks.id_by_name("oak_log").unwrap());
     let charcoal = ItemKind::Item(items.id_by_name("charcoal").unwrap());
 
-    assert_eq!(smelting.recipe(raw_iron).map(|r| r.output.kind), Some(iron_ingot));
-    assert_eq!(smelting.recipe(oak_log).map(|r| r.output.kind), Some(charcoal));
+    assert_eq!(
+        smelting.recipe(raw_iron).map(|r| r.output.kind),
+        Some(iron_ingot)
+    );
+    assert_eq!(
+        smelting.recipe(oak_log).map(|r| r.output.kind),
+        Some(charcoal)
+    );
     assert_eq!(smelting.fuel_ticks(lava_bucket), 20_000);
     assert_eq!(smelting.fuel_remainder(lava_bucket), Some(bucket));
     assert!(smelting.lapis_lazuli().is_some());
     assert!(smelting.blaze_powder().is_some());
 }
-
