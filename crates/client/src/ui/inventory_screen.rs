@@ -639,7 +639,8 @@ fn draw_creative_catalog_pane(
                                         Some(SlotStack {
                                             kind,
                                             count: 1,
-                                            damage: 0,
+                                            flags: 0,
+                                            extra: None,
                                         }),
                                         false,
                                         &state.icons,

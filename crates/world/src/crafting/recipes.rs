@@ -451,7 +451,8 @@ fn parse_result(
     SlotStack {
         kind,
         count: result.count,
-        damage: 0,
+        flags: 0,
+        extra: None,
     }
 }
 

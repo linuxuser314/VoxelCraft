@@ -273,7 +273,8 @@ impl SmeltingTable {
                 output: SlotStack {
                     kind: output_kind,
                     count: raw_recipe.count,
-                    damage: 0,
+                    flags: 0,
+                    extra: None,
                 },
                 cook_ticks: raw_recipe.cook_ticks,
                 xp: raw_recipe.xp,
@@ -358,7 +359,8 @@ impl SmeltingTable {
                         output: SlotStack {
                             kind: out_kind,
                             count: 1,
-                            damage: 0,
+                            flags: 0,
+                            extra: None,
                         },
                         cook_ticks,
                         // WHY: `SMELTING_ROM` stores fractional vanilla XP (`f32`), while

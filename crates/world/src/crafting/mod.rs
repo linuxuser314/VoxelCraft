@@ -213,11 +213,16 @@ impl CraftingGrid {
                             let add = cur.count.min(space);
                             slot_stack.count += add;
                             self.slots[idx] = Some(slot_stack);
-                            inventory.set_cursor(SlotStack::with_damage(
-                                cur.kind,
-                                cur.count - add,
-                                cur.damage,
-                            ));
+                            inventory.set_cursor(if cur.count - add == 0 {
+                                None
+                            } else {
+                                Some(SlotStack {
+                                    kind: cur.kind,
+                                    count: cur.count - add,
+                                    flags: cur.flags,
+                                    extra: cur.extra,
+                                })
+                            });
                         }
                     } else {
                         self.slots[idx] = Some(cur);
@@ -230,25 +235,44 @@ impl CraftingGrid {
                 (None, Some(slot_stack)) => {
                     let take = slot_stack.count.div_ceil(2);
                     let remain = slot_stack.count - take;
-                    self.slots[idx] =
-                        SlotStack::with_damage(slot_stack.kind, remain, slot_stack.damage);
-                    inventory.set_cursor(SlotStack::with_damage(
-                        slot_stack.kind,
-                        take,
-                        slot_stack.damage,
-                    ));
+                    self.slots[idx] = if remain == 0 {
+                        None
+                    } else {
+                        Some(SlotStack {
+                            kind: slot_stack.kind,
+                            count: remain,
+                            flags: slot_stack.flags,
+                            extra: slot_stack.extra,
+                        })
+                    };
+                    inventory.set_cursor(if take == 0 {
+                        None
+                    } else {
+                        Some(SlotStack {
+                            kind: slot_stack.kind,
+                            count: take,
+                            flags: slot_stack.flags,
+                            extra: slot_stack.extra,
+                        })
+                    });
                 }
                 (Some(cur), None) => {
                     self.slots[idx] = Some(SlotStack {
                         kind: cur.kind,
                         count: 1,
-                        damage: cur.damage,
+                        flags: cur.flags,
+                        extra: cur.extra,
                     });
-                    inventory.set_cursor(SlotStack::with_damage(
-                        cur.kind,
-                        cur.count - 1,
-                        cur.damage,
-                    ));
+                    inventory.set_cursor(if cur.count - 1 == 0 {
+                        None
+                    } else {
+                        Some(SlotStack {
+                            kind: cur.kind,
+                            count: cur.count - 1,
+                            flags: cur.flags,
+                            extra: cur.extra,
+                        })
+                    });
                 }
                 (Some(cur), Some(mut slot_stack)) => {
                     if cur.can_stack_with(&slot_stack) {
@@ -256,11 +280,16 @@ impl CraftingGrid {
                         if slot_stack.count < max {
                             slot_stack.count += 1;
                             self.slots[idx] = Some(slot_stack);
-                            inventory.set_cursor(SlotStack::with_damage(
-                                cur.kind,
-                                cur.count - 1,
-                                cur.damage,
-                            ));
+                            inventory.set_cursor(if cur.count - 1 == 0 {
+                                None
+                            } else {
+                                Some(SlotStack {
+                                    kind: cur.kind,
+                                    count: cur.count - 1,
+                                    flags: cur.flags,
+                                    extra: cur.extra,
+                                })
+                            });
                         }
                     } else {
                         self.slots[idx] = Some(cur);
@@ -272,8 +301,16 @@ impl CraftingGrid {
                 if let Some(src) = prev_slot {
                     let (leftover, deltas) = inventory.insert_slot_stack(src, items);
                     if !deltas.is_empty() {
-                        self.slots[idx] =
-                            SlotStack::with_damage(src.kind, leftover, src.damage);
+                        self.slots[idx] = if leftover == 0 {
+                            None
+                        } else {
+                            Some(SlotStack {
+                                kind: src.kind,
+                                count: leftover,
+                                flags: src.flags,
+                                extra: src.extra,
+                            })
+                        };
                         res.inventory_deltas = deltas;
                         res.inventory_changed = true;
                     }
@@ -288,7 +325,8 @@ impl CraftingGrid {
                     inventory.set_cursor(Some(SlotStack {
                         kind: slot_stack.kind,
                         count: max,
-                        damage: slot_stack.damage,
+                        flags: slot_stack.flags,
+                        extra: slot_stack.extra,
                     }));
                 }
             }
@@ -349,7 +387,8 @@ impl CraftingGrid {
                             Some(SlotStack {
                                 kind: cur.kind,
                                 count: combined as u8,
-                                damage: cur.damage,
+                                flags: cur.flags,
+                                extra: cur.extra,
                             })
                         } else {
                             None
@@ -410,7 +449,8 @@ impl CraftingGrid {
                     inventory.set_cursor(Some(SlotStack {
                         kind: initial_out.kind,
                         count: max,
-                        damage: initial_out.damage,
+                        flags: initial_out.flags,
+                        extra: initial_out.extra,
                     }));
                     res.inventory_changed = true;
                 }
@@ -502,7 +542,8 @@ impl CraftingGrid {
             let next_stack = Some(SlotStack {
                 kind: cursor.kind,
                 count: current_count + add,
-                damage: cursor.damage,
+                flags: cursor.flags,
+                extra: cursor.extra,
             });
             match target {
                 ContainerSlot::Inventory(idx) => {
@@ -641,7 +682,8 @@ pub fn preview_drag_distribute(
             SlotStack {
                 kind: cursor.kind,
                 count: current_count + add,
-                damage: cursor.damage,
+                flags: cursor.flags,
+                extra: cursor.extra,
             },
         ));
         remaining -= add;

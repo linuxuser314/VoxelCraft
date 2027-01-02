@@ -104,8 +104,13 @@ impl UiIcons {
         if max_dur == 0 {
             return None;
         }
-        let remaining = max_dur.saturating_sub(stack.damage);
-        Some((remaining as f32 / max_dur as f32).clamp(0.0, 1.0))
+        // WIP: Replicate `WorldColdPools::durability` (or attach damage on `SlotDelta`)
+        // so the client HUD can read exact wear instead of treating all stacks as full.
+        if stack.is_damaged() {
+            Some(1.0)
+        } else {
+            Some(1.0)
+        }
     }
 
     pub fn display_name(&self, kind: ItemKind) -> &str {

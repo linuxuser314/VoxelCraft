@@ -105,12 +105,17 @@ impl FurnaceState {
                             .fuel_remainder(fuel_stack.kind)
                             .and_then(|kind| SlotStack::new(kind, 1));
                     } else {
-                        // WHY: Preserve damage metadata if a fuel stack ever carries durability wear.
-                        slots[FURNACE_SLOT_FUEL] = SlotStack::with_damage(
-                            fuel_stack.kind,
-                            fuel_stack.count - 1,
-                            fuel_stack.damage,
-                        );
+                        // WHY: Preserve cold-pool metadata handle if a fuel stack ever carries durability wear.
+                        slots[FURNACE_SLOT_FUEL] = if fuel_stack.count - 1 == 0 {
+                            None
+                        } else {
+                            Some(SlotStack {
+                                kind: fuel_stack.kind,
+                                count: fuel_stack.count - 1,
+                                flags: fuel_stack.flags,
+                                extra: fuel_stack.extra,
+                            })
+                        };
                     }
                     slots_changed = true;
                 }

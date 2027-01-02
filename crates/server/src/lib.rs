@@ -16,8 +16,8 @@ use world::{
     DropPool, DropTable, GameMode, HitMobOutcome, ITEMS_JSON_PATH, InventoryPickupAdapter,
     ItemKind, ItemRegistry, MobKind, MobPool, PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry,
     SMELTING_JSON_PATH, SlotDelta,
-    SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, can_harvest_block,
-    compute_break_ticks, is_block_solid,
+    SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, WorldColdPools,
+    can_harvest_block, compute_break_ticks, is_block_solid,
 };
 
 const MAX_COLUMNS_PER_TICK: usize = 16;
@@ -77,6 +77,7 @@ struct ServerState {
     smelting: SmeltingTable,
     drop_table: DropTable,
     world: World,
+    cold_pools: WorldColdPools,
     drops: DropPool,
     mobs: MobPool,
     pigs_spawned: bool,
@@ -636,7 +637,7 @@ impl ServerState {
                         (Some(pref), Some(item_def)) if item_def.tool_type != Some(pref) => 2,
                         _ => 1,
                     };
-                    let next = stack.apply_wear(wear, &self.items);
+                    let next = stack.apply_wear(&mut self.cold_pools, wear, &self.items);
                     let slot_idx = self.inventory.selected_hotbar() as usize;
                     if let Some(delta) = self.inventory.set_slot(slot_idx, next) {
                         self.send_inventory_delta(vec![delta], None, tx);
@@ -731,6 +732,7 @@ fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToC
         smelting,
         drop_table,
         world: World::new(),
+        cold_pools: WorldColdPools::new(),
         drops: DropPool::new(),
         mobs: MobPool::new((seed as u64) ^ 0x5049_4753_0000_0001),
         pigs_spawned: false,
