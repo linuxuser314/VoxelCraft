@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -7,7 +7,14 @@ use crate::{BLOCK_AIR, BlockRegistry, ItemKind, ItemRegistry, SlotStack};
 
 use super::MAX_CRAFTING_SLOTS;
 
+// KEEP: Retained for backwards compatibility with any single-file recipe callers or tests.
 pub const RECIPES_JSON_PATH: &str = "assets/recipes.json";
+pub const RECIPES_DIR_PATH: &str = "assets/recipes";
+
+#[derive(Debug, Deserialize)]
+struct RawRecipeManifest {
+    files: Vec<String>,
+}
 
 fn default_result_count() -> u8 {
     1
@@ -21,6 +28,7 @@ fn default_true() -> bool {
 struct RawRecipesFile {
     #[serde(default)]
     tags: HashMap<String, Vec<String>>,
+    #[serde(default)]
     recipes: Vec<RawRecipeDef>,
 }
 
@@ -107,13 +115,57 @@ impl RecipeRegistry {
         Self { recipes }
     }
 
+    /// Loads a multi-file recipe directory driven by `<dir>/manifest.json`.
+    /// Merges all `tags` first so every category file can reference shared `#<tag>` entries,
+    /// and rejects duplicate recipe IDs or conflicting tag definitions.
+    pub fn load_from_dir<P: AsRef<Path>>(
+        dir: P,
+        blocks: &BlockRegistry,
+        items: &ItemRegistry,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let manifest_path = dir.join("manifest.json");
+        let manifest_raw = fs::read_to_string(&manifest_path).unwrap_or_else(|e| {
+            panic!(
+                "Required recipe manifest '{}' could not be read: {e}",
+                manifest_path.display()
+            )
+        });
+        let manifest: RawRecipeManifest = serde_json::from_str(&manifest_raw).unwrap_or_else(|e| {
+            panic!(
+                "Failed to parse recipe manifest '{}': {e}",
+                manifest_path.display()
+            )
+        });
+
+        let mut parsed_files = Vec::with_capacity(manifest.files.len());
+        for filename in &manifest.files {
+            let file_path = dir.join(filename);
+            let raw = fs::read_to_string(&file_path).unwrap_or_else(|e| {
+                panic!(
+                    "Required recipe file '{}' could not be read: {e}",
+                    file_path.display()
+                )
+            });
+            let parsed: RawRecipesFile = serde_json::from_str(&raw).unwrap_or_else(|e| {
+                panic!(
+                    "Failed to parse recipe JSON '{}': {e}",
+                    file_path.display()
+                )
+            });
+            parsed_files.push((file_path, parsed));
+        }
+
+        Self::from_parsed_files(parsed_files, blocks, items)
+    }
+
     pub fn load_from_file<P: AsRef<Path>>(
         path: P,
         blocks: &BlockRegistry,
         items: &ItemRegistry,
     ) -> Self {
-        let path = path.as_ref();
-        let raw = fs::read_to_string(path).unwrap_or_else(|e| {
+        let path = path.as_ref().to_path_buf();
+        let raw = fs::read_to_string(&path).unwrap_or_else(|e| {
             panic!(
                 "Required recipe registry file '{}' could not be read: {e}",
                 path.display()
@@ -125,100 +177,124 @@ impl RecipeRegistry {
                 path.display()
             )
         });
+        Self::from_parsed_files(vec![(path, parsed)], blocks, items)
+    }
 
-        // Resolve tags first so recipe definitions can reference `#<tag>`.
+    fn from_parsed_files(
+        files: Vec<(std::path::PathBuf, RawRecipesFile)>,
+        blocks: &BlockRegistry,
+        items: &ItemRegistry,
+    ) -> Self {
+        // WHY: Resolve and merge tags across every file before parsing recipes so category
+        // files can freely reference tags defined in tags.json regardless of manifest order.
         let mut resolved_tags: HashMap<String, Vec<ItemKind>> = HashMap::new();
-        for (tag_name, entries) in &parsed.tags {
-            assert!(
-                !entries.is_empty(),
-                "Recipe tag '#{tag_name}' in '{}' must not be empty",
-                path.display()
-            );
-            let mut kinds = Vec::with_capacity(entries.len());
-            for entry in entries {
-                let kind = parse_item_kind(entry, blocks, items).unwrap_or_else(|| {
+        for (path, parsed) in &files {
+            for (tag_name, entries) in &parsed.tags {
+                assert!(
+                    !entries.is_empty(),
+                    "Recipe tag '#{tag_name}' in '{}' must not be empty",
+                    path.display()
+                );
+                let mut kinds = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let kind = parse_item_kind(entry, blocks, items).unwrap_or_else(|| {
+                        panic!(
+                            "Unknown block/item '{entry}' in tag '#{tag_name}' in '{}'",
+                            path.display()
+                        )
+                    });
+                    if !kinds.contains(&kind) {
+                        kinds.push(kind);
+                    }
+                }
+                if resolved_tags.insert(tag_name.clone(), kinds).is_some() {
                     panic!(
-                        "Unknown block/item '{entry}' in tag '#{tag_name}' in '{}'",
+                        "Duplicate recipe tag '#{tag_name}' defined in '{}'",
                         path.display()
-                    )
-                });
-                if !kinds.contains(&kind) {
-                    kinds.push(kind);
+                    );
                 }
             }
-            resolved_tags.insert(tag_name.clone(), kinds);
         }
 
-        let mut recipes = Vec::with_capacity(parsed.recipes.len());
-        for raw_recipe in parsed.recipes {
-            match raw_recipe {
-                RawRecipeDef::Shaped {
-                    id,
-                    pattern,
-                    key,
-                    mirror,
-                    result,
-                } => {
-                    let output = parse_result(&id, &result, blocks, items, path);
-                    let shaped = parse_shaped_pattern(
-                        &id,
-                        &pattern,
-                        &key,
-                        mirror,
-                        &resolved_tags,
-                        blocks,
-                        items,
-                        path,
-                    );
-                    recipes.push(Recipe {
+        let mut recipes = Vec::new();
+        let mut seen_ids = HashSet::new();
+        for (path, parsed) in files {
+            for raw_recipe in parsed.recipes {
+                let recipe = match raw_recipe {
+                    RawRecipeDef::Shaped {
                         id,
-                        pattern: RecipePattern::Shaped(shaped),
-                        output,
-                    });
-                }
-                RawRecipeDef::Shapeless {
-                    id,
-                    ingredients,
-                    result,
-                } => {
-                    let output = parse_result(&id, &result, blocks, items, path);
-                    let mut expanded = Vec::new();
-                    for ing in &ingredients {
-                        let (spec, count) = match ing {
-                            RawShapelessIngredient::Single(s) => (s.as_str(), 1u8),
-                            RawShapelessIngredient::Counted { item, count } => {
-                                assert!(
-                                    *count >= 1,
-                                    "Shapeless recipe '{id}' in '{}' has 0-count ingredient '{item}'",
-                                    path.display()
-                                );
-                                (item.as_str(), *count)
-                            }
-                        };
-                        let resolved =
-                            parse_ingredient(spec, &resolved_tags, blocks, items).unwrap_or_else(
-                                || {
-                                    panic!(
-                                        "Unknown ingredient '{spec}' in shapeless recipe '{id}' in '{}'",
-                                        path.display()
-                                    )
-                                },
-                            );
-                        for _ in 0..count {
-                            expanded.push(resolved.clone());
+                        pattern,
+                        key,
+                        mirror,
+                        result,
+                    } => {
+                        let output = parse_result(&id, &result, blocks, items, &path);
+                        let shaped = parse_shaped_pattern(
+                            &id,
+                            &pattern,
+                            &key,
+                            mirror,
+                            &resolved_tags,
+                            blocks,
+                            items,
+                            &path,
+                        );
+                        Recipe {
+                            id,
+                            pattern: RecipePattern::Shaped(shaped),
+                            output,
                         }
                     }
-                    assert!(
-                        !expanded.is_empty() && expanded.len() <= MAX_CRAFTING_SLOTS,
-                        "Shapeless recipe '{id}' in '{}' must have 1..={MAX_CRAFTING_SLOTS} ingredients",
-                        path.display()
-                    );
-                    recipes.push(Recipe {
+                    RawRecipeDef::Shapeless {
                         id,
-                        pattern: RecipePattern::Shapeless(expanded),
-                        output,
-                    });
-                }
+                        ingredients,
+                        result,
+                    } => {
+                        let output = parse_result(&id, &result, blocks, items, &path);
+                        let mut expanded = Vec::new();
+                        for ing in &ingredients {
+                            let (spec, count) = match ing {
+                                RawShapelessIngredient::Single(s) => (s.as_str(), 1u8),
+                                RawShapelessIngredient::Counted { item, count } => {
+                                    assert!(
+                                        *count >= 1,
+                                        "Shapeless recipe '{id}' in '{}' has 0-count ingredient '{item}'",
+                                        path.display()
+                                    );
+                                    (item.as_str(), *count)
+                                }
+                            };
+                            let resolved =
+                                parse_ingredient(spec, &resolved_tags, blocks, items)
+                                    .unwrap_or_else(|| {
+                                        panic!(
+                                            "Unknown ingredient '{spec}' in shapeless recipe '{id}' in '{}'",
+                                            path.display()
+                                        )
+                                    });
+                            for _ in 0..count {
+                                expanded.push(resolved.clone());
+                            }
+                        }
+                        assert!(
+                            !expanded.is_empty() && expanded.len() <= MAX_CRAFTING_SLOTS,
+                            "Shapeless recipe '{id}' in '{}' must have 1..={MAX_CRAFTING_SLOTS} ingredients",
+                            path.display()
+                        );
+                        Recipe {
+                            id,
+                            pattern: RecipePattern::Shapeless(expanded),
+                            output,
+                        }
+                    }
+                };
+                assert!(
+                    seen_ids.insert(recipe.id.clone()),
+                    "Duplicate recipe id '{}' in '{}'",
+                    recipe.id,
+                    path.display()
+                );
+                recipes.push(recipe);
             }
         }
 

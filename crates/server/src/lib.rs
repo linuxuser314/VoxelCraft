@@ -14,7 +14,7 @@ use world::{
     Aabb, BLOCK_AIR, BLOCK_BEDROCK, BLOCKS_JSON_PATH, BlockRegistry, ChunkPos, ContainerData,
     CraftingGrid, CraftingMode, DROP_DEFAULT_PICKUP_DELAY, DROP_THROW_PICKUP_DELAY, DropKind,
     DropPool, DropTable, GameMode, ITEMS_JSON_PATH, InventoryPickupAdapter, ItemKind, ItemRegistry,
-    PlayerInventory, RECIPES_JSON_PATH, RecipeRegistry, SMELTING_JSON_PATH, SlotDelta,
+    PlayerInventory, RECIPES_DIR_PATH, RecipeRegistry, SMELTING_JSON_PATH, SlotDelta,
     SmeltingTable, SpawnOutcome, VoxelSample, WORLD_HEIGHT_CHUNKS, World, is_block_solid,
 };
 
@@ -462,7 +462,7 @@ impl ServerState {
 fn run_server_loop(seed: u32, rx: Receiver<ClientToServer>, tx: Sender<ServerToClient>) {
     let registry = BlockRegistry::load_from_file(BLOCKS_JSON_PATH);
     let items = ItemRegistry::load_from_file(ITEMS_JSON_PATH);
-    let recipes = RecipeRegistry::load_from_file(RECIPES_JSON_PATH, &registry, &items);
+    let recipes = RecipeRegistry::load_from_dir(RECIPES_DIR_PATH, &registry, &items);
     let smelting = SmeltingTable::load_from_file(SMELTING_JSON_PATH, &registry, &items);
     let drop_table = DropTable::build(&registry, &items);
 

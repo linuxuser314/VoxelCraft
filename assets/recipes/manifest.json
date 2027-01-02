@@ -1,0 +1,12 @@
+{
+  "files": [
+    "tags.json",
+    "building.json",
+    "workstations.json",
+    "storage_blocks.json",
+    "tools_and_utilities.json",
+    "combat.json",
+    "armor.json",
+    "food.json"
+  ]
+}

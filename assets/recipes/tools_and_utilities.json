@@ -1,0 +1,236 @@
+{
+  "recipes": [
+    {
+      "id": "blaze_powder",
+      "type": "shapeless",
+      "ingredients": ["item:blaze_rod"],
+      "result": { "item": "item:blaze_powder", "count": 2 }
+    },
+    {
+      "id": "glass_bottle",
+      "type": "shaped",
+      "pattern": [
+        "G G",
+        " G "
+      ],
+      "key": { "G": "block:glass" },
+      "result": { "item": "item:glass_bottle", "count": 3 }
+    },
+    {
+      "id": "paper",
+      "type": "shaped",
+      "pattern": ["SSS"],
+      "key": { "S": "block:sugarcane" },
+      "result": { "item": "item:paper", "count": 3 }
+    },
+    {
+      "id": "book",
+      "type": "shapeless",
+      "ingredients": [
+        { "item": "item:paper", "count": 3 },
+        "item:leather"
+      ],
+      "result": { "item": "item:book", "count": 1 }
+    },
+    {
+      "id": "book_and_quill",
+      "type": "shapeless",
+      "ingredients": ["item:book", "item:ink_sac", "item:feather"],
+      "result": { "item": "item:book_and_quill", "count": 1 }
+    },
+    {
+      "id": "shears",
+      "type": "shaped",
+      "pattern": [
+        " I",
+        "I "
+      ],
+      "key": { "I": "item:iron_ingot" },
+      "result": { "item": "item:shears", "count": 1 }
+    },
+    {
+      "id": "flint_and_steel",
+      "type": "shapeless",
+      "ingredients": ["item:iron_ingot", "item:flint"],
+      "result": { "item": "item:flint_and_steel", "count": 1 }
+    },
+    {
+      "id": "bucket",
+      "type": "shaped",
+      "pattern": [
+        "I I",
+        " I "
+      ],
+      "key": { "I": "item:iron_ingot" },
+      "result": { "item": "item:bucket", "count": 1 }
+    },
+    {
+      "id": "wooden_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_pickaxe", "count": 1 }
+    },
+    {
+      "id": "wooden_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_axe", "count": 1 }
+    },
+    {
+      "id": "wooden_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_shovel", "count": 1 }
+    },
+    {
+      "id": "wooden_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "#planks", "S": "item:stick" },
+      "result": { "item": "item:wooden_hoe", "count": 1 }
+    },
+    {
+      "id": "stone_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_pickaxe", "count": 1 }
+    },
+    {
+      "id": "stone_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_axe", "count": 1 }
+    },
+    {
+      "id": "stone_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_shovel", "count": 1 }
+    },
+    {
+      "id": "stone_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "#stone_tool_materials", "S": "item:stick" },
+      "result": { "item": "item:stone_hoe", "count": 1 }
+    },
+    {
+      "id": "copper_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_pickaxe", "count": 1 }
+    },
+    {
+      "id": "copper_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_axe", "count": 1 }
+    },
+    {
+      "id": "copper_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_shovel", "count": 1 }
+    },
+    {
+      "id": "copper_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:copper_ingot", "S": "item:stick" },
+      "result": { "item": "item:copper_hoe", "count": 1 }
+    },
+    {
+      "id": "iron_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_pickaxe", "count": 1 }
+    },
+    {
+      "id": "iron_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_axe", "count": 1 }
+    },
+    {
+      "id": "iron_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_shovel", "count": 1 }
+    },
+    {
+      "id": "iron_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:iron_ingot", "S": "item:stick" },
+      "result": { "item": "item:iron_hoe", "count": 1 }
+    },
+    {
+      "id": "golden_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_pickaxe", "count": 1 }
+    },
+    {
+      "id": "golden_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_axe", "count": 1 }
+    },
+    {
+      "id": "golden_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_shovel", "count": 1 }
+    },
+    {
+      "id": "golden_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:gold_ingot", "S": "item:stick" },
+      "result": { "item": "item:golden_hoe", "count": 1 }
+    },
+    {
+      "id": "diamond_pickaxe",
+      "type": "shaped",
+      "pattern": ["MMM", " S ", " S "],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_pickaxe", "count": 1 }
+    },
+    {
+      "id": "diamond_axe",
+      "type": "shaped",
+      "pattern": ["MM", "MS", " S"],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_axe", "count": 1 }
+    },
+    {
+      "id": "diamond_shovel",
+      "type": "shaped",
+      "pattern": ["M", "S", "S"],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_shovel", "count": 1 }
+    },
+    {
+      "id": "diamond_hoe",
+      "type": "shaped",
+      "pattern": ["MM", " S", " S"],
+      "key": { "M": "item:diamond", "S": "item:stick" },
+      "result": { "item": "item:diamond_hoe", "count": 1 }
+    }
+  ]
+}

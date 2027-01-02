@@ -316,7 +316,7 @@ fn assets_recipes_json_loads_and_matches_core_progression() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let blocks = BlockRegistry::load_from_file(root.join(crate::BLOCKS_JSON_PATH));
     let items = ItemRegistry::load_from_file(root.join(crate::ITEMS_JSON_PATH));
-    let recipes = RecipeRegistry::load_from_file(root.join(RECIPES_JSON_PATH), &blocks, &items);
+    let recipes = RecipeRegistry::load_from_dir(root.join(RECIPES_DIR_PATH), &blocks, &items);
 
     let stick = ItemKind::Item(items.id_by_name("stick").unwrap());
     let iron_ingot = ItemKind::Item(items.id_by_name("iron_ingot").unwrap());
